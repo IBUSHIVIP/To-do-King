@@ -75,6 +75,8 @@
 
       <!-- 待办 -->
       <div class="view" id="viewTodo">
+        <!-- 标题筛选：列出 .md 里所有标题，级别越小越靠前 -->
+        <div class="groups" id="groupBar"></div>
         <div class="body">
           <div class="scroller" id="scroller" tabindex="0">
             <div class="list" id="list"></div>
@@ -152,6 +154,16 @@
 
       <div class="composer" id="composer" hidden>
         <input id="composerInput" type="text" placeholder="输入待办内容，回车添加" autocomplete="off" spellcheck="false">
+        <div class="composer__row">
+          <select class="composer__sel" id="composerGroup" title="加到哪个标题下"></select>
+          <select class="composer__sel composer__lv" id="composerLevel" title="新标题级别" hidden>
+            <option value="1"># 一级</option>
+            <option value="2" selected>## 二级</option>
+            <option value="3">### 三级</option>
+          </select>
+          <input class="composer__new" id="composerNewTitle" type="text" placeholder="新标题名称" autocomplete="off" spellcheck="false" hidden>
+          <button class="composer__ok" id="composerOk" type="button">添加</button>
+        </div>
         <span class="composer__hint">Enter 添加 · Esc 取消</span>
       </div>
 

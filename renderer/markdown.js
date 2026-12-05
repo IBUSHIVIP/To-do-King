@@ -182,5 +182,48 @@
     return groups;
   }
 
-  window.MD = { parse, inline, groupStats, escapeHTML };
+  /**
+   * 按标题切分章节：每个标题独占一段，直到下一个标题（任意级别）为止。
+   * 级别越小（# 比 ### 小）代表优先级越高，排序时用 level 升序。
+   * 返回 [{ line, level, text, start, end, tasks, total, done }]
+   */
+  function sections(nodes) {
+    const out = [];
+    let cur = null;
+
+    const push = (node) => {
+      cur = {
+        line: node ? node.line : -1,
+        level: node ? node.level : 0,
+        text: node ? node.text : '',
+        start: node ? node.line : -1,
+        end: node ? node.line : -1,
+        tasks: [],
+        total: 0,
+        done: 0
+      };
+      out.push(cur);
+    };
+
+    nodes.forEach((node) => {
+      if (node.kind === 'group') {
+        push(node);
+        return;
+      }
+      if (node.kind === 'task') {
+        if (!cur) push(null);
+        cur.tasks.push(node);
+        cur.total += 1;
+        if (node.done) cur.done += 1;
+        cur.end = node.line;
+        return;
+      }
+      if (cur) cur.end = Math.max(cur.end, node.line);
+    });
+
+    // 没有标题的空章节（文件开头直接写待办）不参与筛选列表
+    return out.filter((s) => s.line >= 0 || s.tasks.length);
+  }
+
+  window.MD = { parse, inline, groupStats, sections, escapeHTML };
 })();

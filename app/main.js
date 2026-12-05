@@ -53,7 +53,7 @@ const DEFAULTS = {
   fontWeight: 500,
   lineHeight: 1.55,
   letterSpacing: 0,
-  radius: 26,
+  radius: 12,
   clamp: 2,
   dock: true,          // 吸附顶部，悬停自动展开
   alwaysOnTop: true,

@@ -29,6 +29,11 @@ const els = {
   panelBody: $('panelBody'),
   composer: $('composer'),
   composerInput: $('composerInput'),
+  composerGroup: $('composerGroup'),
+  composerLevel: $('composerLevel'),
+  composerNewTitle: $('composerNewTitle'),
+  composerOk: $('composerOk'),
+  groupBar: $('groupBar'),
   fileName: $('fileName'),
   fileTag: $('fileTag'),
   toast: $('toast'),
@@ -71,7 +76,7 @@ const state = {
     fontWeight: 500,
     lineHeight: 1.55,
     letterSpacing: 0,
-    radius: 26,
+    radius: 12,
     clamp: 2,
     dock: true,
     alwaysOnTop: true,
@@ -81,6 +86,8 @@ const state = {
   geometry: { zoom: 1, padx: 14, padt: 0, padb: 10 },
   md: { path: '', content: '' },
   nodes: [],
+  sections: [],
+  group: null,
   mode: 'dock',
   tab: 'todo',
   now: null,
@@ -189,29 +196,91 @@ function ringOffset(len, percent) {
   return len * (1 - Math.max(0, Math.min(1, percent)));
 }
 
+/* 吸附态「下一项」：标题级别越小优先级越高，先看一级标题下的未完成项 */
+function pickNext(sections, tasks) {
+  const ranked = (sections || [])
+    .filter((s) => s.total > 0)
+    .slice()
+    .sort((a, b) => (a.level || 9) - (b.level || 9) || a.line - b.line);
+  for (let i = 0; i < ranked.length; i += 1) {
+    const t = ranked[i].tasks.find((x) => !x.done);
+    if (t) return t;
+  }
+  return tasks.find((t) => !t.done) || null;
+}
+
+/* 标题筛选栏：全部 + 每个标题一个 chip，级别小的排前面 */
+function renderGroupBar() {
+  const sections = state.sections || [];
+  const tasks = (state.nodes || []).filter((n) => n.kind === 'task');
+  const total = tasks.length;
+  const done = tasks.filter((t) => t.done).length;
+  const out = [];
+
+  out.push(
+    `<button class="chip${state.group === null ? ' is-on' : ''}" data-group="all" type="button">
+       <span class="chip__txt">全部</span>
+       <span class="chip__num">${done}/${total}</span>
+     </button>`
+  );
+
+  const ranked = sections
+    .filter((s) => s.line >= 0)
+    .slice()
+    .sort((a, b) => (a.level || 9) - (b.level || 9) || a.line - b.line);
+
+  ranked.forEach((s) => {
+    const on = state.group === s.line;
+    out.push(
+      `<button class="chip${on ? ' is-on' : ''}" data-group="${s.line}" type="button"
+               title="${escapeAttr(s.text || '未命名标题')}">
+         <span class="chip__lv">H${s.level || 1}</span>
+         <span class="chip__txt">${MD.inline(s.text || '未命名')}</span>
+         ${s.total ? `<span class="chip__num">${s.done}/${s.total}</span>` : ''}
+       </button>`
+    );
+  });
+
+  out.push(
+    `<button class="chip" data-group="new" type="button" title="在这个文件里新建一个标题">
+       <span class="chip__txt">＋ 标题</span>
+     </button>`
+  );
+
+  els.groupBar.innerHTML = out.join('');
+  els.groupBar.hidden = !out.length;
+}
+
 function render() {
   const parsed = MD.parse(state.md.content);
   state.nodes = parsed.nodes;
+
+  const sections = MD.sections(parsed.nodes);
+  state.sections = sections;
+  // 选中标题被删掉了就退回「全部」
+  if (state.group !== null && !sections.some((s) => s.line === state.group)) state.group = null;
 
   const tasks = parsed.nodes.filter((n) => n.kind === 'task');
   const total = tasks.length;
   const done = tasks.filter((t) => t.done).length;
   const globalPercent = total ? done / total : 0;
 
-  // 头部描述第一组（就是标题那一组），右上圆环跟着它走
-  const stats = MD.groupStats(parsed.nodes);
   const firstGroup = parsed.nodes.find((n) => n.kind === 'group');
-  const firstStat = firstGroup ? stats.find((s) => s.line === firstGroup.line) : null;
+  const active = state.group === null ? null : sections.find((s) => s.line === state.group) || null;
+  const scope = active || (firstGroup ? sections.find((s) => s.line === firstGroup.line) : null);
 
-  els.hdTitle.textContent = firstGroup ? firstGroup.text || '待办' : '待办清单';
+  renderGroupBar(sections);
+
+  // 头部：选中了某个标题就只看它，否则沿用第一组
+  els.hdTitle.textContent = scope ? (scope.text || '待办') : '待办清单';
   state.head = {
-    title: firstGroup ? firstGroup.text || '待办' : '待办清单',
-    sub: firstStat && firstStat.total
-      ? `${firstStat.total} 项待办 · 已完成 ${firstStat.done}`
+    title: scope ? (scope.text || '待办') : '待办清单',
+    sub: scope
+      ? (scope.total ? `${scope.total} 项待办 · 已完成 ${scope.done}` : '这个标题下还没有待办')
       : (total ? `${total} 项待办 · 已完成 ${done}` : '暂无待办')
   };
 
-  const percent = firstStat && firstStat.total ? firstStat.done / firstStat.total : globalPercent;
+  const percent = scope && scope.total ? scope.done / scope.total : globalPercent;
   els.hdArc.style.strokeDashoffset = String(ringOffset(RING_HD, percent));
   els.progress.title = `完成 ${Math.round(percent * 100)}%`;
   renderHeader();
@@ -219,7 +288,7 @@ function render() {
   els.dockArc.style.strokeDashoffset = String(ringOffset(RING_DOCK, globalPercent));
   els.dockCount.textContent = `${done}/${total}`;
   els.dockBar.style.width = `${Math.round(globalPercent * 100)}%`;
-  const nextTask = tasks.find((t) => !t.done);
+  const nextTask = pickNext(sections, tasks);
   els.dockNext.textContent = nextTask
     ? stripTags(nextTask.html)
     : total ? '全部完成' : '暂无待办';
@@ -233,8 +302,8 @@ function render() {
   refreshDockTitle();
 
   const keepTop = els.scroller.scrollTop;
-  els.list.innerHTML = buildList(parsed.nodes, firstGroup ? firstGroup.line : null);
-  const isEmpty = total === 0 && parsed.nodes.length === 0;
+  els.list.innerHTML = buildList(parsed.nodes, active ? null : (firstGroup ? firstGroup.line : null), active);
+  const isEmpty = active ? active.total === 0 : (total === 0 && parsed.nodes.length === 0);
   els.empty.hidden = !isEmpty;
   els.scroller.style.visibility = isEmpty ? 'hidden' : 'visible';
   els.scroller.scrollTop = keepTop;
@@ -357,8 +426,10 @@ function renderMusic() {
   }
 
   els.musicEq.classList.toggle('is-on', playing);
-  els.musicPlayBtn.querySelector('.ico-play').hidden = playing;
-  els.musicPlayBtn.querySelector('.ico-pause').hidden = !playing;
+  // SVGElement 没有 HTMLElement 的 hidden 属性反射，直接赋值不会生效，
+  // 必须改 attribute，否则播放/暂停两个图标会一直叠在一起
+  setIconHidden(els.musicPlayBtn.querySelector('.ico-play'), playing);
+  setIconHidden(els.musicPlayBtn.querySelector('.ico-pause'), !playing);
 
   els.tabDot.hidden = !playing;
 
@@ -379,20 +450,23 @@ function setTab(tab) {
   render();
 }
 
-function buildList(nodes, skipGroupLine) {
+function buildList(nodes, skipGroupLine, active) {
   const stats = MD.groupStats(nodes);
   const statByLine = new Map(stats.map((g) => [g.line, g]));
   const out = [];
 
   nodes.forEach((n) => {
+    // 只看某一个标题时，范围外的节点全部略过
+    if (active && (n.line < active.start || n.line > active.end)) return;
     switch (n.kind) {
       case 'group': {
         // 第一组已经由大标题表达，列表里不再重复
         if (n.line === skipGroupLine) break;
+        if (active && n.line === active.line) break;
         const g = statByLine.get(n.line);
         const count = g && g.total ? `${g.done}/${g.total}` : '';
         out.push(
-          `<div class="group" data-line="${n.line}">
+          `<div class="group" data-line="${n.line}" data-lv="${n.level || 1}">
              <span class="group__text">${n.html || n.text}</span>
              <span class="group__line"></span>
              ${count ? `<span class="group__count">${count}</span>` : ''}
@@ -502,13 +576,35 @@ function removeLine(line) {
   commit(arr);
 }
 
-function addTask(text) {
+function addTask(text, target) {
   const value = String(text || '').trim();
   if (!value) return null;
 
   const arr = lines();
   if (!arr.length || (arr.length === 1 && !arr[0].trim())) {
+    state.group = 0;
     return commit(['# 今天', '', `- [ ] ${value}`], 2);
+  }
+
+  // 在文件末尾新建一个标题，并把这条待办放到它下面
+  if (target && target.kind === 'new') {
+    const level = Math.min(3, Math.max(1, Number(target.level) || 2));
+    const title = String(target.title || '').trim() || '今天';
+    while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
+    const headLine = arr.length + 1;
+    arr.push('', '#'.repeat(level) + ' ' + title, '', `- [ ] ${value}`);
+    state.group = headLine;
+    return commit(arr, headLine + 2);
+  }
+
+  // 指定了标题：插到这个标题的最后一个待办后面
+  if (target && Number(target.line) >= 0) {
+    const sec = (state.sections || []).find((s) => s.line === Number(target.line));
+    if (sec) {
+      const at = sec.tasks.length ? sec.tasks[sec.tasks.length - 1].line + 1 : sec.line + 1;
+      arr.splice(at, 0, `- [ ] ${value}`);
+      return commit(arr, at);
+    }
   }
 
   const nodes = MD.parse(state.md.content).nodes;
@@ -687,6 +783,12 @@ els.tabs.addEventListener('click', (e) => {
 /* 播放控制 */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function setIconHidden(el, hide) {
+  if (!el) return;
+  if (hide) el.setAttribute('hidden', '');
+  else el.removeAttribute('hidden');
+}
+
 async function syncNow() {
   const fresh = await api.getNow();
   if (fresh) {
@@ -700,6 +802,7 @@ async function syncNow() {
 async function doNow(action, position) {
   const n = state.now || {};
   const aumid = n.aumid || '';
+  const before = { title: n.title || '', dur: Number(n.dur) || 0, status: n.status || '' };
   // 先给个即时反馈，别等 PowerShell 起来了才有反应
   if (action === 'toggle' && n.ok) {
     n.status = n.status === 'Playing' ? 'Paused' : 'Playing';
@@ -715,6 +818,17 @@ async function doNow(action, position) {
   // 等一次轮询再取真实状态，避免界面和实际状态对不上
   await sleep(res === 'ok' ? 260 : 60);
   await syncNow();
+
+  // 回执 ok 但界面没变化 = 播放器收下了指令却没执行，得说清楚，别让人以为按钮坏了
+  if (res === 'ok') {
+    const a = state.now || {};
+    const sameTrack = String(a.title || '') === before.title && Number(a.dur || 0) === before.dur;
+    if ((action === 'next' || action === 'prev') && sameTrack) {
+      toast('播放器没有响应切歌指令');
+    } else if (action === 'toggle' && String(a.status || '') === before.status) {
+      toast('播放器没有响应播放/暂停');
+    }
+  }
 }
 
 els.viewMusic.addEventListener('click', async (e) => {
@@ -761,32 +875,109 @@ els.musicRefresh.addEventListener('click', async () => {
   }
 });
 
-function openComposer() {
+/* 新建待办时的标题选择：按级别排序，尾巴上挂一个「新建标题」 */
+function fillComposerGroups(preferNew) {
+  const secs = (state.sections || [])
+    .filter((s) => s.line >= 0)
+    .slice()
+    .sort((a, b) => (a.level || 9) - (b.level || 9) || a.line - b.line);
+
+  const opts = secs.map((s) => {
+    const lv = '#'.repeat(s.level || 1);
+    return `<option value="${s.line}">${MD.escapeHTML(lv + ' ' + (s.text || '未命名'))}</option>`;
+  });
+  opts.push('<option value="__new__">＋ 新建标题</option>');
+  els.composerGroup.innerHTML = opts.join('');
+
+  if (preferNew || !secs.length) {
+    els.composerGroup.value = '__new__';
+  } else if (state.group !== null && secs.some((s) => s.line === state.group)) {
+    els.composerGroup.value = String(state.group);
+  } else {
+    els.composerGroup.value = String(secs[0].line);
+  }
+  els.composerNewTitle.value = '';
+  syncComposerMode();
+}
+
+function syncComposerMode() {
+  const isNew = els.composerGroup.value === '__new__';
+  els.composerLevel.hidden = !isNew;
+  els.composerNewTitle.hidden = !isNew;
+  if (isNew) requestAnimationFrame(() => els.composerNewTitle.focus());
+}
+
+function composerTarget() {
+  const v = els.composerGroup.value;
+  if (v === '__new__') {
+    return { kind: 'new', level: Number(els.composerLevel.value) || 2, title: els.composerNewTitle.value };
+  }
+  return { line: Number(v) };
+}
+
+function submitComposer() {
+  const value = els.composerInput.value;
+  if (!value.trim()) { els.composerInput.focus(); return; }
+  const target = composerTarget();
+  if (target.kind === 'new' && !String(target.title || '').trim()) {
+    toast('先给新标题起个名字');
+    els.composerNewTitle.focus();
+    return;
+  }
+  addTask(value, target);
+  els.composerInput.value = '';
+  if (target.kind === 'new') els.composerNewTitle.value = '';
+  els.composerInput.focus();
+  toast('已添加');
+}
+
+function openComposer(opts) {
+  const preferNew = !!(opts && opts.newHeading);
   els.composer.hidden = false;
   els.composerInput.value = '';
   state.composerOpen = true;
+  fillComposerGroups(preferNew);
   api.setBusy(true);
-  requestAnimationFrame(() => els.composerInput.focus());
+  if (!preferNew) requestAnimationFrame(() => els.composerInput.focus());
 }
 
 function closeComposer() {
   els.composer.hidden = true;
   els.composerInput.value = '';
+  els.composerNewTitle.value = '';
   state.composerOpen = false;
   api.setBusy(state.panelOpen);
 }
 
 els.composerInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
-    const v = els.composerInput.value;
-    if (v.trim()) {
-      addTask(v);
-      els.composerInput.value = '';
-      toast('已添加');
-    }
+    submitComposer();
   } else if (e.key === 'Escape') {
     closeComposer();
   }
+});
+
+els.composerNewTitle.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    els.composerInput.focus();
+  } else if (e.key === 'Escape') {
+    closeComposer();
+  }
+});
+
+els.composerGroup.addEventListener('change', syncComposerMode);
+els.composerOk.addEventListener('click', submitComposer);
+
+/* 标题筛选栏 */
+els.groupBar.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  const v = chip.dataset.group;
+  if (v === 'new') { openComposer({ newHeading: true }); return; }
+  state.group = v === 'all' ? null : Number(v);
+  els.scroller.scrollTop = 0;
+  render();
 });
 
 /* ---------------- 设置面板 ---------------- */

@@ -22,7 +22,7 @@
   --lh: 1.55;
   --ls: 0px;
   --clamp: 2;
-  --radius: 26px;
+  --radius: 12px;
   --zoom: 1;
 
   /* 派生 */
@@ -953,6 +953,116 @@ html, body {
 .composer input::placeholder { color: var(--text-faint); }
 .composer input { user-select: text; }
 .composer__hint { flex: 0 0 auto; font-size: 10px; color: var(--text-faint); }
+
+/* ---------------- 标题筛选栏 ---------------- */
+
+.groups {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 14px 8px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.groups::-webkit-scrollbar { display: none; }
+
+.chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 160px;
+  padding: 4px 9px 4px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(var(--line-rgb), .05);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+}
+.chip:hover { background: rgba(var(--line-rgb), .09); color: var(--text); }
+.chip.is-on {
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35);
+}
+.chip__lv {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: rgba(var(--line-rgb), .1);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.chip.is-on .chip__lv { background: rgba(var(--accent-rgb), .26); }
+.chip__txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip__num { flex: 0 0 auto; font-size: 9.5px; opacity: .75; font-variant-numeric: tabular-nums; }
+
+/* 列表里的标题：级别越小字号越大，一眼看出层级 */
+.group[data-lv="1"] { font-size: 12.5px; padding-top: 16px; color: color-mix(in srgb, var(--text) 62%, transparent); }
+.group[data-lv="2"] { font-size: 11px; }
+.group[data-lv="3"] { font-size: 10.5px; padding-top: 10px; }
+
+/* 新建待办时的标题选择 */
+.composer { flex-direction: column; align-items: stretch; gap: 7px; }
+.composer__row { display: flex; align-items: center; gap: 6px; }
+.composer__sel {
+  flex: 0 1 auto;
+  max-width: 150px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(var(--line-rgb), .07);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  outline: 0;
+}
+.composer__sel:hover { background: rgba(var(--line-rgb), .12); color: var(--text); }
+.composer__lv { max-width: 74px; }
+.composer__new[hidden], .composer__lv[hidden] { display: none; }
+.composer__new {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(var(--accent-rgb), .1);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  outline: 0;
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35);
+}
+.composer__new::placeholder { color: var(--text-faint); }
+.composer__ok {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter .16s ease;
+}
+.composer__ok:hover { filter: brightness(1.08); }
+.composer__ok:active { filter: brightness(.94); }
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(8px) scale(.98); }
