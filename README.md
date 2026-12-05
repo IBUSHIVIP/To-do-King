@@ -1,0 +1,184 @@
+# To-do King
+
+一个**吸附在主屏顶部正中**的桌面待办组件，外形参考 iPhone 灵动岛 / Lume Desktop：平时是一颗浮在顶边的椭圆胶囊，鼠标移上去像「液体」一样膨胀成完整面板，移开立刻缩回胶囊。
+
+- 数据来自本地 Markdown 文件，也能在面板里直接输入新增
+- 勾选 / 删除会立刻写回 `.md`，你在编辑器里改文件，组件自动刷新
+- 面板内分两类：**待办** 与 **正在播放**（读取 Windows 媒体会话，可暂停 / 切歌）
+- 配色跟随 Windows 深/浅色，也可固定或自定义，全部写在 `config/theme.json`
+- 字体、字号、行高、字重、圆角、缩放都能在设置面板里调
+
+## 长什么样
+
+吸附态是一颗椭圆胶囊：
+
+![胶囊](docs/preview-dock.png)
+
+悬停展开成待办面板（浅色跟随系统主题）：
+
+![待办](docs/preview-todo.png)
+
+切到「音乐」这一类，显示当前播放器的曲目、进度与播放控制：
+
+![音乐](docs/preview-music.png)
+
+深色主题：
+
+![深色](docs/preview-dark.png)
+
+## 快速开始
+
+**下载安装包（推荐）**：到 [Releases](../../releases) 下载最新的 `To-do King-x.y.z-win32-x64.zip`，解压后双击 `To-do King.exe`。仓库只放源码，exe 只走 Releases。
+
+**从源码跑**：
+
+```bash
+npm install
+npm start
+```
+
+装好后也可以直接双击 `scripts/静默启动.vbs`（无黑窗）。想开机自启，双击 `scripts/开机自启-开启.bat`。
+
+首次启动会在程序目录生成：
+
+| 路径 | 作用 |
+| --- | --- |
+| `data/todos.md` | 待办内容，可直接用 VS Code / Typora 编辑 |
+| `config/settings.json` | 排版、行为等设置（面板里改会自动写入） |
+| `config/theme.json` | 配色（可手改，保存即生效） |
+
+## 目录结构（源码与可执行文件分离）
+
+```
+To-do King/
+├─ app/                 # 主进程源码
+│   ├─ main.js          # 窗口、胶囊形变、悬停收起、托盘、文件监听、IPC
+│   ├─ preload.js       # 暴露给页面的安全接口
+│   ├─ theme.js         # 主题读取 / 合并 / 解析
+│   └─ now-playing.js   # 正在播放：拉起媒体脚本、解析 JSON、下发控制指令
+├─ renderer/            # 界面源码
+│   ├─ index.html
+│   ├─ styles.css       # 全部颜色走 CSS 变量
+│   ├─ app.js           # 渲染、交互、分类切换、设置面板
+│   └─ markdown.js      # 轻量 Markdown 解析（带原始行号，用于回写）
+├─ assets/              # 图标（PNG / ICO）
+├─ scripts/
+│   ├─ now-playing.ps1  # 每秒读一次系统媒体会话，输出一行 JSON
+│   ├─ now-control.ps1  # 播放 / 暂停 / 上一首 / 下一首
+│   ├─ 启动待办.bat      # 开发模式启动（自动装依赖）
+│   ├─ 静默启动.vbs      # 开发模式静默启动
+│   ├─ 开机自启-开启.bat / 开机自启-关闭.bat
+│   └─ autostart-on.ps1 / autostart-off.ps1
+├─ config/              # theme.example.json 入库；settings/theme 运行时生成
+├─ data/                # 待办 .md（运行时生成）
+├─ docs/                # 预览图
+├─ .github/workflows/   # build.yml：push / tag 自动打包发版
+├─ dist/                # 打包产物（npm run dist 生成，不进仓库）
+└─ package.json
+```
+
+`dist/`、`node_modules/`、`data/`、`config/*.json` 都在 `.gitignore` 里，仓库只留源码。
+
+## 打包与发布
+
+### 自动打包（GitHub Actions）
+
+仓库里的 `.github/workflows/build.yml` 已经把打包全自动化了：
+
+| 触发 | 结果 |
+| --- | --- |
+| push 到 `main` / 合并 PR | 构建 Windows x64 包，zip 传到本次运行的 **Artifacts**（保留 30 天） |
+| push `v*` 标签 | 构建 + 自动创建 GitHub **Release**，把 zip 挂到附件 |
+| 手动 Run workflow | 同第一行，方便临时出包 |
+
+发版只要两步：
+
+```bash
+# 先把 package.json 的 version 改成新版本并提交
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+版本号只有 `package.json` 一处：exe 的文件版本、zip 文件名、Release 附件名都跟着它走。
+
+### 本地打包
+
+```bash
+npm install
+npm run dist        # 产物：dist/To-do King-win32-x64/
+```
+
+- `scripts/*.ps1` 会被当作 **extra-resource** 放到 `resources/scripts`，因为 PowerShell 读不了 asar 包内的虚拟路径
+- 打包后 `data/` 与 `config/` 跟着 exe 走，可以直接当绿色版拷走
+- 手动发版：`npm run dist` → 把 `dist/To-do King-win32-x64/` 压成 zip → 传到 GitHub Releases
+
+## 待办文件怎么写
+
+```markdown
+# 今天                      ← 第一个分组会变成面板大标题
+
+- [ ] 回复导师邮件 09:30    ← 行尾 HH:MM 会变成时间标记
+- [ ] !! 交材料            ← 行首 ! 橙色圆圈、!! 红色圆圈（优先级）
+- [x] 已完成的事            ← 打勾的行会加删除线
+
+# 本周
+- [ ] 套磁邮件
+> 这里可以写引用的备注
+```
+
+支持：`#` 或 `<h1>` 分组、`- [ ]` / `- [x]` 任务、无序 / 有序列表、`>` 引用、`---` 分割线、```` ``` ```` 代码块、行内 `**加粗**` `*斜体*` `~~删除线~~` `` `代码` `` `[链接](url)`。
+
+## 配色：config/theme.json
+
+```jsonc
+{
+  "mode": "auto",          // auto=跟随 Windows 应用主题；light / dark=固定
+  "accent": "#4c6fff",     // 强调色：按钮、进度环、勾选圆环
+  "dark": {
+    "panelTop": "#252832",   // 面板顶部渐变色
+    "panelBottom": "#08090d",// 面板底部渐变色
+    "text": "#eef1f7",       // 主文字
+    "line": "#ffffff",       // 分隔线 / 描边（按透明度叠加）
+    "sheen": "#ffffff"       // 顶部高光
+  },
+  "light": { "...": "同上，浅色一套" }
+}
+```
+
+- 允许写 `//` 注释，保存后组件会自己重读（约 0.6 秒）
+- 也可以在设置面板里点色块 / 取色器，等价于改这个文件的 `accent`
+- 改坏了不要紧：面板里「恢复默认」会重写一份标准文件
+
+## 操作
+
+| 操作 | 说明 |
+| --- | --- |
+| 鼠标移到顶部胶囊 | 展开面板（窗口尺寸 380ms 补间，内容带模糊淡入） |
+| 鼠标移开 | 立刻淡出并收缩回胶囊（设置里可关掉「吸附顶部」） |
+| 点「待办 / 音乐」 | 切换分类；有媒体在播时「音乐」上会亮一个小绿点 |
+| 点圆圈 | 勾选 / 取消勾选 |
+| 悬停某行右侧 × | 删除这一行 |
+| 「+ 新待办」/ `Ctrl+N` | 输入框，回车添加 |
+| `Esc` | 关输入框 / 关设置 |
+| 托盘图标右键 | 展开、隐藏、置顶、跟随系统配色、打开 md / theme.json、退出 |
+
+## 常见问题
+
+**Q：位置能拖吗？**
+固定吸附在主屏顶部居中，跟随分辨率与缩放自动重算，不占用任务栏。
+
+**Q：多显示器？**
+固定主屏。切换主屏或改分辨率会自动重新居中。
+
+**Q：改 md 后组件没反应？**
+组件每 0.5 秒检查一次文件修改时间，保存后约 1 秒内刷新；如果是「另存为」换成了别的文件，需要在设置里重新选。
+
+**Q：音乐那一栏读不到东西？**
+它读的是 Windows 系统媒体会话（SMTC），需要播放器支持系统媒体控制（网易云、QQ 音乐、Spotify、Edge、PotPlayer 等主流播放器都行）。完全没声音时显示「未在播放」是正常的。
+
+**Q：数据会丢吗？**
+所有内容都在 `data/todos.md` 这个纯文本里，建议放进自己的 Git 仓库或用网盘同步。
+
+## 许可
+
+MIT

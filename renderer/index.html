@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<title>To-do King</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="card" id="card" data-state="dock" data-tab="todo">
+
+    <!-- 顶部吸附胶囊 -->
+    <div class="dock" id="dock" title="鼠标移入展开">
+      <span class="dock__ring">
+        <svg viewBox="0 0 20 20" width="17" height="17">
+          <circle cx="10" cy="10" r="7.6" class="ring-bg"></circle>
+          <circle cx="10" cy="10" r="7.6" class="ring-fg" id="dockArc"></circle>
+        </svg>
+      </span>
+      <span class="dock__txt">
+        <b id="dockCount">0/0</b>
+        <i id="dockNext">暂无待办</i>
+      </span>
+      <span class="dock__eq" id="dockEq" hidden><i></i><i></i><i></i></span>
+      <span class="dock__chev">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9l6 6 6-6"></path>
+        </svg>
+      </span>
+      <span class="dock__bar"><i id="dockBar"></i></span>
+    </div>
+
+    <!-- 完整面板 -->
+    <div class="page" id="page">
+      <header class="hd">
+        <div class="hd__left">
+          <h1 class="hd__title" id="hdTitle">今天</h1>
+          <p class="hd__sub" id="hdSub">0 项待办</p>
+        </div>
+        <div class="hd__right">
+          <div class="progress" id="progress" title="完成进度">
+            <svg viewBox="0 0 24 24" width="24" height="24">
+              <circle cx="12" cy="12" r="9.6" class="ring-bg"></circle>
+              <circle cx="12" cy="12" r="9.6" class="ring-fg" id="hdArc"></circle>
+            </svg>
+          </div>
+          <button class="iconbtn" id="btnSettings" title="组件设置" aria-label="组件设置">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 分类切换 -->
+      <nav class="tabs" id="tabs">
+        <button class="tab is-active" data-tab="todo" type="button">待办</button>
+        <button class="tab" data-tab="music" type="button">
+          音乐<i class="tab__dot" id="tabDot" hidden></i>
+        </button>
+      </nav>
+
+      <!-- 待办 -->
+      <div class="view" id="viewTodo">
+        <div class="body">
+          <div class="scroller" id="scroller" tabindex="0">
+            <div class="list" id="list"></div>
+          </div>
+          <div class="scroller__fade"></div>
+          <div class="empty" id="empty" hidden>
+            <span class="empty__icon">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6L9 17l-5-5"></path>
+              </svg>
+            </span>
+            <p>还没有待办</p>
+            <small>点下面的按钮加一条，或直接编辑 .md 文件</small>
+          </div>
+        </div>
+
+        <footer class="ft" id="ft">
+          <button class="addbtn" id="btnAdd">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+                 stroke-width="2.4" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+            新待办
+          </button>
+          <button class="filetag" id="fileTag" title="点击在文件夹中显示">
+            <span class="filetag__dot"></span>
+            <span class="filetag__name" id="fileName">todos.md</span>
+          </button>
+        </footer>
+      </div>
+
+      <!-- 正在播放 -->
+      <section class="music" id="viewMusic" hidden>
+        <div class="music__art" id="musicArt">
+          <img class="music__img" id="musicImg" alt="" hidden>
+          <span class="music__glyph" id="musicGlyph">♪</span>
+          <span class="music__eq" id="musicEq"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <h2 class="music__title" id="musicTitle">未在播放</h2>
+        <p class="music__sub" id="musicSub">在任意播放器里放首歌试试</p>
+        <div class="music__prog"><i id="musicFill"></i></div>
+        <div class="music__time">
+          <span id="musicPos">0:00</span>
+          <span id="musicDur">0:00</span>
+        </div>
+        <div class="music__ctrl">
+          <button class="cbtn" data-now="prev" type="button" title="上一首">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M7 5.5a1 1 0 0 1 2 0v5.2l7.4-5.6A1 1 0 0 1 18 6v12a1 1 0 0 1-1.6.8L9 13.3v5.2a1 1 0 0 1-2 0z"></path>
+            </svg>
+          </button>
+          <button class="cbtn cbtn--play" data-now="toggle" type="button" id="musicPlayBtn" title="播放 / 暂停">
+            <svg class="ico-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M8 5.2v13.6a1 1 0 0 0 1.53.85l10.2-6.8a1 1 0 0 0 0-1.7L9.53 4.35A1 1 0 0 0 8 5.2z"></path>
+            </svg>
+            <svg class="ico-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" hidden>
+              <path d="M7 4.8h3.4v14.4H7zM13.6 4.8H17v14.4h-3.4z"></path>
+            </svg>
+          </button>
+          <button class="cbtn" data-now="next" type="button" title="下一首">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M17 5.5a1 1 0 0 0-2 0v5.2L7.6 5.1A1 1 0 0 0 6 6v12a1 1 0 0 0 1.6.8l7.4-5.5v5.2a1 1 0 0 0 2 0z"></path>
+            </svg>
+          </button>
+        </div>
+        <p class="music__src" id="musicSrc">Windows 媒体会话</p>
+      </section>
+
+      <div class="composer" id="composer" hidden>
+        <input id="composerInput" type="text" placeholder="输入待办内容，回车添加" autocomplete="off" spellcheck="false">
+        <span class="composer__hint">Enter 添加 · Esc 取消</span>
+      </div>
+
+      <div class="toast" id="toast"></div>
+
+      <!-- 设置面板（覆盖整张卡片） -->
+      <section class="panel" id="panel" aria-hidden="true">
+        <div class="panel__hd">
+          <button class="iconbtn" id="btnBack" title="返回" aria-label="返回">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 18l-6-6 6-6"></path>
+            </svg>
+          </button>
+          <span>组件设置</span>
+        </div>
+        <div class="panel__body" id="panelBody"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

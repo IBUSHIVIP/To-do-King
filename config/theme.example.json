@@ -1,0 +1,18 @@
+{
+  "mode": "auto",
+  "accent": "#4c6fff",
+  "dark": {
+    "panelTop": "#252832",
+    "panelBottom": "#08090d",
+    "text": "#eef1f7",
+    "line": "#ffffff",
+    "sheen": "#ffffff"
+  },
+  "light": {
+    "panelTop": "#ffffff",
+    "panelBottom": "#e4e8f1",
+    "text": "#0d1119",
+    "line": "#0f1a2e",
+    "sheen": "#ffffff"
+  }
+}

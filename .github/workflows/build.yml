@@ -1,0 +1,78 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同一分支连续 push 时，取消上一次还在跑的构建
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 打包
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # electron 二进制约 100MB，缓存一下能省 1~2 分钟
+      - name: 缓存 Electron 二进制
+        uses: actions/cache@v4
+        with:
+          path: '~\AppData\Local\electron\Cache'
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 读取版本号
+        id: v
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "当前版本：$version"
+
+      - name: 打包 exe
+        run: npm run dist
+
+      - name: 打 zip（清掉运行时生成的 data/config）
+        shell: pwsh
+        run: |
+          $src = "dist/To-do King-win32-x64"
+          Remove-Item "$src/data", "$src/config", "$src/debug.log" -Recurse -Force -ErrorAction SilentlyContinue
+          $out = "dist/To-do King-${{ steps.v.outputs.version }}-win32-x64.zip"
+          if (Test-Path $out) { Remove-Item $out -Force }
+          Compress-Archive -Path $src -DestinationPath $out -CompressionLevel Optimal
+          $mb = [math]::Round((Get-Item $out).Length / 1MB, 1)
+          Write-Host "打包完成：$out（$mb MB）"
+
+      - name: 上传构建产物（每次 push 都能下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: To-do-King-${{ steps.v.outputs.version }}
+          path: dist/*.zip
+          retention-days: 30
+
+      - name: 发布到 Releases（只有推 v* 标签时才执行）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

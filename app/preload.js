@@ -1,0 +1,43 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('todoApi', {
+  init: () => ipcRenderer.invoke('app:init'),
+
+  updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+
+  /* 主题 */
+  updateTheme: (patch) => ipcRenderer.invoke('theme:update', patch),
+  readTheme: () => ipcRenderer.invoke('theme:read'),
+  openTheme: () => ipcRenderer.invoke('theme:open'),
+  revealTheme: () => ipcRenderer.invoke('theme:reveal'),
+  resetTheme: () => ipcRenderer.invoke('theme:reset'),
+
+  /* 窗口形态 / 悬停 */
+  setMode: (mode) => ipcRenderer.invoke('win:mode', mode),
+  hover: (kind) => ipcRenderer.send('win:hover', kind),
+  setBusy: (busy) => ipcRenderer.send('win:busy', busy),
+
+  /* 待办文件 */
+  readMd: () => ipcRenderer.invoke('md:read'),
+  writeMd: (content) => ipcRenderer.invoke('md:write', content),
+  chooseMd: () => ipcRenderer.invoke('md:choose'),
+  revealMd: () => ipcRenderer.invoke('md:reveal'),
+
+  /* 正在播放 */
+  getNow: () => ipcRenderer.invoke('now:get'),
+  controlNow: (action) => ipcRenderer.send('now:control', action),
+
+  quit: () => ipcRenderer.send('app:quit'),
+  hide: () => ipcRenderer.send('win:hide'),
+
+  onNow: (cb) => ipcRenderer.on('ui:now', (_e, data) => cb(data)),
+
+  onMdChanged: (cb) => ipcRenderer.on('md:changed', (_e, data) => cb(data)),
+  onSettings: (cb) => ipcRenderer.on('ui:settings', (_e, data) => cb(data)),
+  onTheme: (cb) => ipcRenderer.on('ui:theme', (_e, data) => cb(data)),
+  onMode: (cb) => ipcRenderer.on('ui:mode', (_e, data) => cb(data)),
+  onWillCollapse: (cb) => ipcRenderer.on('ui:will-collapse', () => cb()),
+  onOpenSettings: (cb) => ipcRenderer.on('ui:open-settings', () => cb())
+});

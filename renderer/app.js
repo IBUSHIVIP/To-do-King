@@ -1,0 +1,1110 @@
+'use strict';
+
+/* ============================================================
+   To-do King · 渲染层
+   ============================================================ */
+
+const api = window.todoApi;
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  card: $('card'),
+  stage: $('stage'),
+  hdTitle: $('hdTitle'),
+  hdSub: $('hdSub'),
+  hdArc: $('hdArc'),
+  progress: $('progress'),
+  dock: $('dock'),
+  dockCount: $('dockCount'),
+  dockNext: $('dockNext'),
+  dockArc: $('dockArc'),
+  dockBar: $('dockBar'),
+  list: $('list'),
+  scroller: $('scroller'),
+  empty: $('empty'),
+  btnAdd: $('btnAdd'),
+  btnSettings: $('btnSettings'),
+  btnBack: $('btnBack'),
+  panel: $('panel'),
+  panelBody: $('panelBody'),
+  composer: $('composer'),
+  composerInput: $('composerInput'),
+  fileName: $('fileName'),
+  fileTag: $('fileTag'),
+  toast: $('toast'),
+  tabs: $('tabs'),
+  viewTodo: $('viewTodo'),
+  viewMusic: $('viewMusic'),
+  tabDot: $('tabDot'),
+  dockEq: $('dockEq'),
+  musicArt: $('musicArt'),
+  musicImg: $('musicImg'),
+  musicGlyph: $('musicGlyph'),
+  musicEq: $('musicEq'),
+  musicTitle: $('musicTitle'),
+  musicSub: $('musicSub'),
+  musicFill: $('musicFill'),
+  musicPos: $('musicPos'),
+  musicDur: $('musicDur'),
+  musicSrc: $('musicSrc'),
+  musicPlayBtn: $('musicPlayBtn')
+};
+
+const DEFAULT_STACK = '"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",system-ui,sans-serif';
+const RING_HD = 2 * Math.PI * 9.6;
+const RING_DOCK = 2 * Math.PI * 7.6;
+
+const state = {
+  settings: {
+    accent: '#4c6fff',
+    surface: 1,
+    fontFamily: '',
+    fontSize: 14.5,
+    titleSize: 23,
+    fontWeight: 500,
+    lineHeight: 1.55,
+    letterSpacing: 0,
+    radius: 26,
+    clamp: 2,
+    dock: true,
+    alwaysOnTop: true,
+    scale: 1
+  },
+  theme: null,
+  geometry: { zoom: 1, padx: 14, padt: 0, padb: 10 },
+  md: { path: '', content: '' },
+  nodes: [],
+  mode: 'dock',
+  tab: 'todo',
+  now: null,
+  nowAt: 0,
+  panelOpen: false,
+  composerOpen: false,
+  hover: false,
+  pointerY: null,
+  scrollRaf: 0
+};
+
+/* ---------------- 工具 ---------------- */
+
+function rgbTriplet(hex) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
+  if (!m) return '76,111,255';
+  return `${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)}`;
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  els.toast.textContent = msg;
+  els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2000);
+}
+
+function basename(p) {
+  return String(p || '').split(/[\\/]/).pop() || 'todos.md';
+}
+
+function stripTags(html) {
+  return String(html || '').replace(/<[^>]+>/g, '');
+}
+
+function escapeAttr(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/* ---------------- 主题 ---------------- */
+
+function applyTheme(t) {
+  if (!t || !t.palette) return;
+  state.theme = t;
+  const p = t.palette;
+  const root = document.documentElement;
+  const dark = t.scheme === 'dark';
+
+  root.style.setProperty('--panel-a-rgb', rgbTriplet(p.panelTop));
+  root.style.setProperty('--panel-b-rgb', rgbTriplet(p.panelBottom));
+  root.style.setProperty('--text', p.text);
+  root.style.setProperty('--line-rgb', rgbTriplet(p.line));
+  root.style.setProperty('--accent', t.accent);
+  root.style.setProperty('--accent-rgb', rgbTriplet(t.accent));
+  root.style.setProperty('--sheen-a', dark ? '.10' : '.9');
+  root.style.setProperty('--shadow', dark
+    ? '0 10px 26px -18px rgba(0,0,0,.62)'
+    : '0 10px 26px -20px rgba(15,23,42,.26)');
+  root.dataset.scheme = t.scheme;
+}
+
+/* ---------------- 排版 ---------------- */
+
+function applySettings(s) {
+  state.settings = Object.assign({}, state.settings, s || {});
+  const st = state.settings;
+  const root = document.documentElement.style;
+
+  root.setProperty(
+    '--font-family',
+    st.fontFamily ? `"${st.fontFamily}",${DEFAULT_STACK}` : DEFAULT_STACK
+  );
+  root.setProperty('--fs', `${st.fontSize}px`);
+  root.setProperty('--fs-title', `${st.titleSize}px`);
+  root.setProperty('--fw', String(st.fontWeight));
+  root.setProperty('--lh', String(st.lineHeight));
+  root.setProperty('--ls', `${st.letterSpacing}px`);
+  root.setProperty('--surf', String(st.surface));
+  root.setProperty('--radius', `${st.radius}px`);
+  root.setProperty('--clamp', String(st.clamp));
+}
+
+/* ---------------- 布局（窗口尺寸变化后重排舞台） ---------------- */
+
+function layout() {
+  const g = state.geometry || {};
+  const z = Number(g.zoom) || 1;
+  const padx = g.padx || 0;
+  const padt = g.padt || 0;
+  const padb = g.padb || 0;
+  els.stage.style.left = `${padx}px`;
+  els.stage.style.top = `${padt}px`;
+  els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
+  els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
+  document.documentElement.style.setProperty('--zoom', String(z));
+}
+
+/* ---------------- 渲染 ---------------- */
+
+function ringOffset(len, percent) {
+  return len * (1 - Math.max(0, Math.min(1, percent)));
+}
+
+function render() {
+  const parsed = MD.parse(state.md.content);
+  state.nodes = parsed.nodes;
+
+  const tasks = parsed.nodes.filter((n) => n.kind === 'task');
+  const total = tasks.length;
+  const done = tasks.filter((t) => t.done).length;
+  const globalPercent = total ? done / total : 0;
+
+  // 头部描述第一组（就是标题那一组），右上圆环跟着它走
+  const stats = MD.groupStats(parsed.nodes);
+  const firstGroup = parsed.nodes.find((n) => n.kind === 'group');
+  const firstStat = firstGroup ? stats.find((s) => s.line === firstGroup.line) : null;
+
+  els.hdTitle.textContent = firstGroup ? firstGroup.text || '待办' : '待办清单';
+  state.head = {
+    title: firstGroup ? firstGroup.text || '待办' : '待办清单',
+    sub: firstStat && firstStat.total
+      ? `${firstStat.total} 项待办 · 已完成 ${firstStat.done}`
+      : (total ? `${total} 项待办 · 已完成 ${done}` : '暂无待办')
+  };
+
+  const percent = firstStat && firstStat.total ? firstStat.done / firstStat.total : globalPercent;
+  els.hdArc.style.strokeDashoffset = String(ringOffset(RING_HD, percent));
+  els.progress.title = `完成 ${Math.round(percent * 100)}%`;
+  renderHeader();
+
+  els.dockArc.style.strokeDashoffset = String(ringOffset(RING_DOCK, globalPercent));
+  els.dockCount.textContent = `${done}/${total}`;
+  els.dockBar.style.width = `${Math.round(globalPercent * 100)}%`;
+  const nextTask = tasks.find((t) => !t.done);
+  els.dockNext.textContent = nextTask
+    ? stripTags(nextTask.html)
+    : total ? '全部完成' : '暂无待办';
+
+  els.fileName.textContent = basename(state.md.path);
+  els.dock.title = nextTask
+    ? `下一项：${stripTags(nextTask.html)} · 鼠标移入展开`
+    : '鼠标移入展开待办';
+
+  const keepTop = els.scroller.scrollTop;
+  els.list.innerHTML = buildList(parsed.nodes, firstGroup ? firstGroup.line : null);
+  const isEmpty = total === 0 && parsed.nodes.length === 0;
+  els.empty.hidden = !isEmpty;
+  els.scroller.style.visibility = isEmpty ? 'hidden' : 'visible';
+  els.scroller.scrollTop = keepTop;
+  updateFade();
+  renderMusic();
+}
+
+/* ---------------- 头部标题（跟随分类） ---------------- */
+
+function renderHeader() {
+  if (state.tab === 'music') {
+    const n = state.now || {};
+    const has = !!n.ok && !!(n.title || n.artist);
+    els.hdTitle.textContent = has ? (n.title || '正在播放') : '正在播放';
+    if (!has) {
+      els.hdSub.textContent = '没有检测到播放中的媒体';
+      return;
+    }
+    const bits = [n.artist, n.album].filter(Boolean);
+    const statusText = n.status === 'Playing' ? '正在播放' : n.status === 'Paused' ? '已暂停' : '未在播放';
+    els.hdSub.textContent = bits.length
+      ? bits.join(' · ')
+      : `${statusText}${n.app ? ' · ' + n.app : ''}`;
+    return;
+  }
+  const h = state.head || { title: '待办', sub: '' };
+  els.hdTitle.textContent = h.title;
+  els.hdSub.textContent = h.sub;
+}
+
+/* ---------------- 正在播放 ---------------- */
+
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function paintProgress() {
+  const n = state.now || {};
+  const dur = Number(n.dur) || 0;
+  let pos = Number(n.pos) || 0;
+  if (n.status === 'Playing' && state.nowAt) pos += (Date.now() - state.nowAt) / 1000;
+  if (dur > 0) pos = Math.min(pos, dur);
+  const pct = dur > 0 ? Math.min(1, pos / dur) : 0;
+  els.musicFill.style.width = `${(pct * 100).toFixed(2)}%`;
+  els.musicPos.textContent = fmtTime(pos);
+  els.musicDur.textContent = dur > 0 ? fmtTime(dur) : '0:00';
+}
+
+function renderMusic() {
+  const n = state.now || {};
+  const ok = !!n.ok;
+  const playing = n.status === 'Playing';
+  const has = ok && !!(n.title || n.artist);
+  const artist = has ? [n.artist, n.album].filter(Boolean).join(' · ') : '';
+  const statusText = playing ? '正在播放' : n.status === 'Paused' ? '已暂停' : '未在播放';
+
+  els.musicTitle.textContent = has ? (n.title || '未知曲目') : (ok ? '未在播放' : '没有媒体会话');
+  els.musicSub.textContent = has
+    ? (artist || `${statusText}${n.app ? ' · ' + n.app : ''}`)
+    : (ok ? '在任意播放器里放首歌试试' : '先在播放器里播放，或稍等媒体服务就绪');
+  els.musicSrc.textContent = has && n.app ? `来自 ${n.app} · ${statusText}` : 'Windows 媒体会话';
+
+  if (n.art) {
+    if (els.musicImg.getAttribute('src') !== n.art) els.musicImg.src = n.art;
+    els.musicImg.hidden = false;
+    els.musicArt.classList.add('has-art');
+  } else if (!has) {
+    els.musicImg.hidden = true;
+    els.musicImg.removeAttribute('src');
+    els.musicArt.classList.remove('has-art');
+  }
+
+  els.musicEq.classList.toggle('is-on', playing);
+  els.musicPlayBtn.querySelector('.ico-play').hidden = playing;
+  els.musicPlayBtn.querySelector('.ico-pause').hidden = !playing;
+
+  els.tabDot.hidden = !has;
+  els.dockEq.hidden = !playing;
+
+  paintProgress();
+}
+
+/* ---------------- 分类切换 ---------------- */
+
+function setTab(tab) {
+  state.tab = tab === 'music' ? 'music' : 'todo';
+  els.card.dataset.tab = state.tab;
+  Array.from(els.tabs.querySelectorAll('.tab')).forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.tab === state.tab);
+  });
+  els.viewTodo.hidden = state.tab !== 'todo';
+  els.viewMusic.hidden = state.tab !== 'music';
+  render();
+}
+
+function buildList(nodes, skipGroupLine) {
+  const stats = MD.groupStats(nodes);
+  const statByLine = new Map(stats.map((g) => [g.line, g]));
+  const out = [];
+
+  nodes.forEach((n) => {
+    switch (n.kind) {
+      case 'group': {
+        // 第一组已经由大标题表达，列表里不再重复
+        if (n.line === skipGroupLine) break;
+        const g = statByLine.get(n.line);
+        const count = g && g.total ? `${g.done}/${g.total}` : '';
+        out.push(
+          `<div class="group" data-line="${n.line}">
+             <span class="group__text">${n.html || n.text}</span>
+             <span class="group__line"></span>
+             ${count ? `<span class="group__count">${count}</span>` : ''}
+           </div>`
+        );
+        break;
+      }
+      case 'task': {
+        const color = n.color || 'var(--accent)';
+        out.push(
+          `<div class="row${n.done ? ' done' : ''}" data-line="${n.line}" title="${escapeAttr(stripTags(n.html))}">
+             <button class="row__ring" data-act="toggle" style="--ring:${color}" aria-label="切换完成状态"></button>
+             <div class="row__main"><span class="row__title">${n.html}</span></div>
+             ${n.time ? `<span class="row__time">${n.time}</span>` : ''}
+             <button class="row__del" data-act="del" title="删除这一条">
+               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                    stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+             </button>
+           </div>`
+        );
+        break;
+      }
+      case 'bullet': {
+        const color = n.color || 'color-mix(in srgb, currentColor 40%, transparent)';
+        out.push(
+          `<div class="row" data-line="${n.line}">
+             <span class="bullet__dot" style="background:${color}"></span>
+             <div class="row__main"><span class="row__title">${n.html}</span></div>
+             ${n.time ? `<span class="row__time">${n.time}</span>` : ''}
+           </div>`
+        );
+        break;
+      }
+      case 'ordered':
+        out.push(
+          `<div class="row" data-line="${n.line}">
+             <span class="num">${n.num}</span>
+             <div class="row__main"><span class="row__title">${n.html}</span></div>
+           </div>`
+        );
+        break;
+      case 'quote':
+        out.push(`<div class="quote" data-line="${n.line}">${n.html}</div>`);
+        break;
+      case 'code':
+        out.push(`<div class="code" data-line="${n.line}">${n.html}</div>`);
+        break;
+      case 'hr':
+        out.push('<div class="hr"></div>');
+        break;
+      case 'text':
+        out.push(`<div class="text" data-line="${n.line}">${n.html}</div>`);
+        break;
+      default:
+        break;
+    }
+  });
+
+  return out.join('');
+}
+
+function updateFade() {
+  const s = els.scroller;
+  const fade = document.querySelector('.scroller__fade');
+  const body = document.querySelector('.body');
+  if (fade) fade.style.opacity = s.scrollTop > 6 ? '1' : '0';
+  if (body) {
+    const more = s.scrollHeight - s.scrollTop - s.clientHeight > 6;
+    body.classList.toggle('is-more', more && s.scrollHeight > s.clientHeight + 4);
+  }
+}
+
+/* ---------------- 写回 md ---------------- */
+
+function lines() {
+  return state.md.content.split(/\r?\n/);
+}
+
+async function commit(nextLines, focusLine) {
+  const eol = /\r\n/.test(state.md.content) ? '\r\n' : '\n';
+  state.md.content = nextLines.join(eol);
+  render();
+  if (typeof focusLine === 'number') {
+    requestAnimationFrame(() => {
+      const el = els.list.querySelector(`[data-line="${focusLine}"]`);
+      if (el) el.scrollIntoView({ block: 'nearest' });
+      updateFade();
+    });
+  }
+  const res = await api.writeMd(state.md.content);
+  if (!res || !res.ok) toast('保存失败，文件可能被占用');
+}
+
+function toggleTask(line) {
+  const arr = lines();
+  const src = arr[line];
+  if (typeof src !== 'string' || !/\[[ xX]\]/.test(src)) return;
+  const nextDone = !/\[[xX]\]/.test(src);
+  arr[line] = src.replace(/\[[ xX]\]/, nextDone ? '[x]' : '[ ]');
+  commit(arr);
+}
+
+function removeLine(line) {
+  const arr = lines();
+  if (line < 0 || line >= arr.length) return;
+  arr.splice(line, 1);
+  commit(arr);
+}
+
+function addTask(text) {
+  const value = String(text || '').trim();
+  if (!value) return null;
+
+  const arr = lines();
+  if (!arr.length || (arr.length === 1 && !arr[0].trim())) {
+    return commit(['# 今天', '', `- [ ] ${value}`], 2);
+  }
+
+  const nodes = MD.parse(state.md.content).nodes;
+  const firstGroup = nodes.find((n) => n.kind === 'group');
+  let at = -1;
+
+  if (firstGroup) {
+    const nextGroup = nodes.find((n) => n.kind === 'group' && n.line > firstGroup.line);
+    const limit = nextGroup ? nextGroup.line : Infinity;
+    const groupTasks = nodes.filter(
+      (n) => n.kind === 'task' && n.line > firstGroup.line && n.line < limit
+    );
+    at = groupTasks.length
+      ? groupTasks[groupTasks.length - 1].line + 1
+      : firstGroup.line + 1;
+  }
+
+  if (at < 0) {
+    const tasks = nodes.filter((n) => n.kind === 'task');
+    if (tasks.length) {
+      at = tasks[tasks.length - 1].line + 1;
+    } else {
+      while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
+      at = arr.length;
+    }
+  }
+
+  arr.splice(at, 0, `- [ ] ${value}`);
+  return commit(arr, at);
+}
+
+/* ---------------- 形态切换 ---------------- */
+
+function flash(cls, ms) {
+  els.card.classList.add(cls);
+  setTimeout(() => els.card.classList.remove(cls), ms);
+}
+
+function setMode(mode) {
+  if (state.mode === mode) return;
+  // 由主进程改窗口尺寸，随后 ui:mode 事件回来再切内容
+  api.setMode(mode);
+}
+
+function applyModeEvent(payload) {
+  if (!payload || !payload.mode) return;
+  state.geometry = {
+    zoom: payload.zoom || 1,
+    padx: payload.padx || 0,
+    padt: payload.padt || 0,
+    padb: payload.padb || 0
+  };
+  layout();
+  state.mode = payload.mode;
+  els.card.dataset.state = payload.mode;
+  if (payload.mode === 'open') {
+    flash('is-opening', 400);
+    // 每次展开都从头看
+    requestAnimationFrame(() => {
+      els.scroller.scrollTop = 0;
+      updateFade();
+    });
+  } else {
+    els.card.classList.remove('is-closing');
+    flash('is-docking', 240);
+  }
+}
+
+/* ---------------- 鼠标进出 ---------------- */
+
+els.card.addEventListener('pointerenter', () => {
+  state.hover = true;
+  els.card.classList.add('is-hover');
+  api.hover('enter');
+  startEdgeScroll();
+  if (state.mode === 'dock' && state.settings.dock) setMode('open');
+});
+
+els.card.addEventListener('pointerleave', () => {
+  state.hover = false;
+  state.pointerY = null;
+  els.card.classList.remove('is-hover');
+  api.hover('leave');
+  stopEdgeScroll();
+});
+
+els.card.addEventListener('pointermove', (e) => {
+  state.pointerY = e.clientY;
+});
+
+els.dock.addEventListener('click', () => {
+  api.setMode('open');
+});
+
+/* ---------------- 滚动 ---------------- */
+
+function startEdgeScroll() {
+  if (state.scrollRaf) return;
+  const tick = () => {
+    if (!state.hover) {
+      state.scrollRaf = 0;
+      return;
+    }
+    const y = state.pointerY;
+    if (y != null && els.scroller.scrollHeight > els.scroller.clientHeight + 1) {
+      const r = els.scroller.getBoundingClientRect();
+      const edge = 28;
+      let dy = 0;
+      if (y > r.top - 20 && y < r.top + edge) {
+        dy = -(1 - Math.max(0, y - (r.top - 20)) / (edge + 20)) * 6.5;
+      } else if (y < r.bottom + 20 && y > r.bottom - edge) {
+        dy = (1 - Math.max(0, r.bottom + 20 - y) / (edge + 20)) * 6.5;
+      }
+      if (dy) els.scroller.scrollTop += dy, updateFade();
+    }
+    state.scrollRaf = requestAnimationFrame(tick);
+  };
+  state.scrollRaf = requestAnimationFrame(tick);
+}
+
+function stopEdgeScroll() {
+  if (state.scrollRaf) cancelAnimationFrame(state.scrollRaf);
+  state.scrollRaf = 0;
+}
+
+els.scroller.addEventListener('scroll', updateFade, { passive: true });
+
+// 按住列表拖动内容
+let drag = null;
+els.scroller.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  if (e.target.closest('button, a')) return;
+  drag = { y: e.clientY, top: els.scroller.scrollTop };
+});
+window.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dy = e.clientY - drag.y;
+  if (Math.abs(dy) > 3) {
+    els.scroller.classList.add('is-scrolling');
+    els.scroller.scrollTop = drag.top - dy;
+  }
+});
+window.addEventListener('pointerup', () => {
+  if (!drag) return;
+  els.scroller.classList.remove('is-scrolling');
+  drag = null;
+});
+
+/* ---------------- 列表交互 ---------------- */
+
+els.list.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const row = btn.closest('[data-line]');
+  if (!row) return;
+  const line = Number(row.dataset.line);
+  if (btn.dataset.act === 'toggle') toggleTask(line);
+  else if (btn.dataset.act === 'del') removeLine(line);
+});
+
+els.btnAdd.addEventListener('click', () => openComposer());
+els.fileTag.addEventListener('click', () => api.revealMd());
+
+/* 分类切换 */
+els.tabs.addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab');
+  if (!btn || btn.dataset.tab === state.tab) return;
+  setTab(btn.dataset.tab);
+});
+
+/* 播放控制 */
+els.viewMusic.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-now]');
+  if (!btn) return;
+  const act = btn.dataset.now;
+  api.controlNow(act);
+  if (act === 'toggle' && state.now && state.now.ok) {
+    state.now.status = state.now.status === 'Playing' ? 'Paused' : 'Playing';
+    state.nowAt = Date.now();
+    renderMusic();
+    renderHeader();
+  }
+});
+
+function openComposer() {
+  els.composer.hidden = false;
+  els.composerInput.value = '';
+  state.composerOpen = true;
+  api.setBusy(true);
+  requestAnimationFrame(() => els.composerInput.focus());
+}
+
+function closeComposer() {
+  els.composer.hidden = true;
+  els.composerInput.value = '';
+  state.composerOpen = false;
+  api.setBusy(state.panelOpen);
+}
+
+els.composerInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const v = els.composerInput.value;
+    if (v.trim()) {
+      addTask(v);
+      els.composerInput.value = '';
+      toast('已添加');
+    }
+  } else if (e.key === 'Escape') {
+    closeComposer();
+  }
+});
+
+/* ---------------- 设置面板 ---------------- */
+
+els.btnSettings.addEventListener('click', () => openPanel(true));
+els.btnBack.addEventListener('click', () => openPanel(false));
+
+function openPanel(open) {
+  state.panelOpen = open;
+  els.panel.classList.toggle('is-open', open);
+  els.panel.setAttribute('aria-hidden', String(!open));
+  api.setBusy(open || state.composerOpen);
+  if (open) buildPanel();
+}
+
+const FONT_CANDIDATES = [
+  'Microsoft YaHei UI', 'Microsoft YaHei', '微软雅黑', 'DengXian', '等线', 'SimHei', '黑体',
+  'SimSun', '宋体', 'KaiTi', '楷体', 'FangSong', '仿宋', 'YouYuan', '幼圆',
+  'STZhongsong', '华文中宋', 'STXihei', '华文细黑', 'HarmonyOS Sans SC', 'MiSans',
+  'Alibaba PuHuiTi 3.0', 'Source Han Sans SC', 'Noto Sans SC', 'OPPO Sans',
+  'Smiley Sans', '霞鹜文楷', 'LXGW WenKai', 'Source Han Serif SC', '思源宋体',
+  'Segoe UI', 'Segoe UI Variable Text', 'Inter', 'Cascadia Code', 'Consolas', 'JetBrains Mono'
+];
+
+const ACCENTS = ['#4c6fff', '#7c5cff', '#bf5af2', '#ff375f', '#ff9f0a', '#30d158', '#64d2ff'];
+
+function detectFonts() {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const probe = 'mmmmmmmmmmlli 汉字测试 WWW 123';
+  const bases = ['monospace', 'serif', 'sans-serif'];
+  const baseWidths = bases.map((b) => {
+    ctx.font = `72px ${b}`;
+    return ctx.measureText(probe).width;
+  });
+  return FONT_CANDIDATES.filter((name) => bases.some((b, i) => {
+    ctx.font = `72px "${name}", ${b}`;
+    return Math.abs(ctx.measureText(probe).width - baseWidths[i]) > 0.5;
+  }));
+}
+
+let fontsCache = null;
+
+function setRow(title, control, valueEl) {
+  const row = document.createElement('div');
+  row.className = 'set';
+  const label = document.createElement('span');
+  label.className = 'set__label';
+  label.textContent = title;
+  row.append(label);
+  if (valueEl) row.append(valueEl);
+  row.append(control);
+  return row;
+}
+
+function sectionTitle(text) {
+  const el = document.createElement('div');
+  el.className = 'sect';
+  el.textContent = text;
+  return el;
+}
+
+function makeSlider(key, min, max, step, unit, digits) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px';
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(state.settings[key]);
+  const val = document.createElement('span');
+  val.className = 'set__val';
+  const fmt = (v) => `${Number(v).toFixed(digits)}${unit}`;
+  val.textContent = fmt(state.settings[key]);
+  const paint = (v) => {
+    input.style.setProperty('--pct', `${((Number(v) - min) / (max - min)) * 100}%`);
+  };
+  paint(state.settings[key]);
+  input.addEventListener('input', () => {
+    const v = Number(input.value);
+    val.textContent = fmt(v);
+    paint(v);
+    state.settings[key] = v;
+    applySettings({ [key]: v });
+    api.updateSettings({ [key]: v });
+  });
+  wrap.append(input, val);
+  return wrap;
+}
+
+function makeSwitch(key) {
+  const btn = document.createElement('button');
+  btn.className = 'switch';
+  btn.type = 'button';
+  btn.setAttribute('aria-checked', String(!!state.settings[key]));
+  btn.addEventListener('click', () => {
+    const next = btn.getAttribute('aria-checked') !== 'true';
+    btn.setAttribute('aria-checked', String(next));
+    state.settings[key] = next;
+    api.updateSettings({ [key]: next });
+  });
+  return btn;
+}
+
+function buildPanel() {
+  if (!state.panelOpen) return;
+  const body = els.panelBody;
+  body.innerHTML = '';
+
+  /* ------- 主题配色 ------- */
+  body.append(sectionTitle('配色'));
+
+  const t = state.theme || { mode: 'auto', accent: '#4c6fff', scheme: 'dark' };
+  const modeRow = document.createElement('div');
+  modeRow.className = 'set set--stack';
+  const modeLabel = document.createElement('span');
+  modeLabel.className = 'set__label';
+  modeLabel.textContent = '主题';
+  const seg = document.createElement('div');
+  seg.className = 'seg';
+  [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].forEach(([v, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.setAttribute('aria-pressed', String(t.mode === v));
+    b.addEventListener('click', async () => {
+      const res = await api.updateTheme({ mode: v });
+      if (res && res.ok) {
+        applyTheme(res.theme);
+        buildPanel();
+      }
+    });
+    seg.append(b);
+  });
+  modeRow.append(modeLabel, seg);
+  body.append(modeRow);
+
+  // 强调色
+  const sw = document.createElement('div');
+  sw.className = 'swatches';
+  ACCENTS.forEach((c) => {
+    const b = document.createElement('button');
+    b.className = 'sw';
+    b.type = 'button';
+    b.style.background = c;
+    b.title = c;
+    b.setAttribute('aria-pressed', String((t.accent || '').toLowerCase() === c.toLowerCase()));
+    b.addEventListener('click', async () => {
+      const res = await api.updateTheme({ accent: c });
+      if (res && res.ok) {
+        applyTheme(res.theme);
+        buildPanel();
+      }
+    });
+    sw.append(b);
+  });
+
+  const picker = document.createElement('input');
+  picker.type = 'color';
+  picker.value = t.accent || '#4c6fff';
+  picker.title = '自定义强调色';
+  picker.addEventListener('change', async () => {
+    const res = await api.updateTheme({ accent: picker.value });
+    if (res && res.ok) {
+      applyTheme(res.theme);
+      buildPanel();
+    }
+  });
+  sw.append(picker);
+  body.append(setRow('主题色', sw));
+
+  // 主题文件
+  const fileRow = document.createElement('div');
+  fileRow.className = 'set set--stack';
+  const fileLabel = document.createElement('span');
+  fileLabel.className = 'set__label';
+  fileLabel.textContent = '颜色配置文件 config/theme.json';
+  const fileBtns = document.createElement('div');
+  fileBtns.className = 'pathrow';
+
+  const edit = document.createElement('button');
+  edit.className = 'minibtn';
+  edit.type = 'button';
+  edit.textContent = '编辑';
+  edit.addEventListener('click', async () => {
+    const err = await api.openTheme();
+    if (err) toast('没有可打开它的程序，可手动用编辑器打开');
+  });
+
+  const reload = document.createElement('button');
+  reload.className = 'minibtn';
+  reload.type = 'button';
+  reload.textContent = '重载';
+  reload.addEventListener('click', async () => {
+    const next = await api.readTheme();
+    applyTheme(next);
+    buildPanel();
+    toast(next.error || '已重新读取 theme.json');
+  });
+
+  const reset = document.createElement('button');
+  reset.className = 'minibtn';
+  reset.type = 'button';
+  reset.textContent = '恢复默认';
+  reset.addEventListener('click', async () => {
+    const res = await api.resetTheme();
+    if (res && res.theme) applyTheme(res.theme);
+    buildPanel();
+    toast('已恢复默认配色');
+  });
+
+  fileBtns.append(edit, reload, reset);
+  fileRow.append(fileLabel, fileBtns);
+  body.append(fileRow);
+
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = 'theme.json 里 mode=auto 时跟随 Windows 应用主题；dark / light 两套色板可任意改，保存后立即生效。';
+  body.append(note);
+
+  /* ------- 文字 ------- */
+  body.append(sectionTitle('文字'));
+
+  if (!fontsCache) fontsCache = detectFonts();
+  const selWrap = document.createElement('div');
+  selWrap.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px';
+  const sel = document.createElement('select');
+  sel.className = 'sel';
+  sel.style.maxWidth = 'none';
+  sel.style.width = '100%';
+
+  const opts = [{ v: '', t: '系统默认' }]
+    .concat(fontsCache.map((f) => ({ v: f, t: f })))
+    .concat([{ v: '__custom', t: '自定义字体名…' }]);
+  opts.forEach((o) => {
+    const option = document.createElement('option');
+    option.value = o.v;
+    option.textContent = o.t;
+    sel.append(option);
+  });
+  const current = state.settings.fontFamily;
+  if (current && !fontsCache.includes(current)) {
+    const option = document.createElement('option');
+    option.value = current;
+    option.textContent = current;
+    sel.append(option);
+  }
+  sel.value = current || '';
+
+  const custom = document.createElement('input');
+  custom.type = 'text';
+  custom.className = 'txt';
+  custom.placeholder = '例如 HarmonyOS Sans SC';
+  custom.hidden = !(current && !FONT_CANDIDATES.includes(current));
+  custom.value = current || '';
+
+  sel.addEventListener('change', () => {
+    if (sel.value === '__custom') {
+      custom.hidden = false;
+      custom.focus();
+      return;
+    }
+    custom.hidden = true;
+    applySettings({ fontFamily: sel.value });
+    api.updateSettings({ fontFamily: sel.value });
+  });
+
+  const commitCustom = () => {
+    const v = custom.value.trim();
+    applySettings({ fontFamily: v });
+    api.updateSettings({ fontFamily: v });
+    toast(v ? `已切换字体：${v}` : '已恢复系统字体');
+  };
+  custom.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commitCustom();
+  });
+
+  selWrap.append(sel, custom);
+  const fontRow = document.createElement('div');
+  fontRow.className = 'set set--stack';
+  const fl = document.createElement('span');
+  fl.className = 'set__label';
+  fl.textContent = '字体';
+  fontRow.append(fl, selWrap);
+  body.append(fontRow);
+
+  body.append(setRow('字号', makeSlider('fontSize', 12, 20, 0.5, 'px', 1)));
+  body.append(setRow('标题字号', makeSlider('titleSize', 16, 30, 0.5, 'px', 1)));
+
+  const weightSel = document.createElement('select');
+  weightSel.className = 'sel';
+  [[300, '细'], [400, '常规'], [500, '中黑'], [600, '加粗'], [700, '特粗']].forEach(([v, t2]) => {
+    const o = document.createElement('option');
+    o.value = String(v);
+    o.textContent = `${t2} ${v}`;
+    weightSel.append(o);
+  });
+  weightSel.value = String(state.settings.fontWeight);
+  weightSel.addEventListener('change', () => {
+    const v = Number(weightSel.value);
+    applySettings({ fontWeight: v });
+    api.updateSettings({ fontWeight: v });
+  });
+  body.append(setRow('字重', weightSel));
+
+  body.append(setRow('行高', makeSlider('lineHeight', 1.3, 2.2, 0.05, '', 2)));
+  body.append(setRow('字间距', makeSlider('letterSpacing', -0.5, 2, 0.1, 'px', 1)));
+
+  const clampSel = document.createElement('select');
+  clampSel.className = 'sel';
+  [[1, '单行省略'], [2, '两行折行'], [3, '三行折行']].forEach(([v, t2]) => {
+    const o = document.createElement('option');
+    o.value = String(v);
+    o.textContent = t2;
+    clampSel.append(o);
+  });
+  clampSel.value = String(state.settings.clamp);
+  clampSel.addEventListener('change', () => {
+    const v = Number(clampSel.value);
+    applySettings({ clamp: v });
+    api.updateSettings({ clamp: v });
+  });
+  body.append(setRow('长文本', clampSel));
+
+  /* ------- 外观 ------- */
+  body.append(sectionTitle('外观'));
+  body.append(setRow('背景浓度', makeSlider('surface', 0.55, 1, 0.02, '', 2)));
+  body.append(setRow('卡片圆角', makeSlider('radius', 12, 40, 1, 'px', 0)));
+  body.append(setRow('整体缩放', makeSlider('scale', 0.8, 1.5, 0.05, '', 2)));
+
+  /* ------- 行为 ------- */
+  body.append(sectionTitle('行为'));
+  body.append(setRow('吸附顶部（悬停展开）', makeSwitch('dock')));
+  body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
+
+  /* ------- 数据源 ------- */
+  body.append(sectionTitle('数据源'));
+  const pathRow = document.createElement('div');
+  pathRow.className = 'set set--stack';
+  const pl = document.createElement('span');
+  pl.className = 'set__label';
+  pl.textContent = '待办文件';
+  const pr = document.createElement('div');
+  pr.className = 'pathrow';
+  const pathText = document.createElement('span');
+  pathText.className = 'path';
+  pathText.textContent = state.md.path || '未选择';
+  pathText.title = state.md.path || '';
+  const choose = document.createElement('button');
+  choose.className = 'minibtn';
+  choose.type = 'button';
+  choose.textContent = '选择';
+  choose.addEventListener('click', async () => {
+    const md = await api.chooseMd();
+    if (!md) return;
+    state.md = md;
+    render();
+    buildPanel();
+    toast('已切换待办文件');
+  });
+  const reloadMd = document.createElement('button');
+  reloadMd.className = 'minibtn';
+  reloadMd.type = 'button';
+  reloadMd.textContent = '重载';
+  reloadMd.addEventListener('click', async () => {
+    state.md = await api.readMd();
+    render();
+    toast('已重新载入');
+  });
+  pr.append(pathText, choose, reloadMd);
+  pathRow.append(pl, pr);
+  body.append(pathRow);
+}
+
+/* ---------------- 启动 ---------------- */
+
+async function init() {
+  const data = await api.init();
+  state.md = data.md;
+  applyTheme(data.theme);
+  applySettings(data.settings);
+  state.geometry = data.geometry || state.geometry;
+  state.mode = data.mode === 'open' ? 'open' : 'dock';
+  els.card.dataset.state = state.mode;
+  state.now = data.now || null;
+  state.nowAt = Date.now();
+  layout();
+  render();
+
+  setInterval(() => {
+    if (state.tab === 'music' && state.now && state.now.status === 'Playing') paintProgress();
+  }, 300);
+
+  api.onNow((payload) => {
+    state.now = payload || null;
+    state.nowAt = Date.now();
+    renderMusic();
+    renderHeader();
+  });
+
+  api.onMdChanged((payload) => {
+    if (!payload || typeof payload.content !== 'string') return;
+    state.md.path = payload.path || state.md.path;
+    state.md.content = payload.content;
+    render();
+    toast('检测到 .md 文件更新');
+  });
+
+  api.onSettings((s) => {
+    applySettings(s);
+    if (state.panelOpen) buildPanel();
+  });
+
+  api.onTheme((t) => {
+    applyTheme(t);
+    if (state.panelOpen) buildPanel();
+  });
+
+  api.onMode((payload) => applyModeEvent(payload));
+
+  api.onOpenSettings(() => openPanel(true));
+  api.onWillCollapse(() => {
+    els.card.classList.add('is-closing');
+    setTimeout(() => els.card.classList.remove('is-closing'), 260);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!els.composer.hidden) closeComposer();
+      else if (state.panelOpen) openPanel(false);
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      if (state.mode !== 'open') return;
+      openComposer();
+    }
+  });
+
+  if (state.mode === 'open') flash('is-opening', 360);
+}
+
+init().catch((err) => {
+  console.error(err);
+  document.body.innerHTML =
+    `<pre style="color:#ff6b78;font:12px monospace;padding:20px;white-space:pre-wrap">启动失败：${String(err)}</pre>`;
+});

@@ -1,0 +1,21 @@
+# 依赖
+node_modules/
+
+# 打包产物与发布压缩包（源码与可执行文件分离，exe 只走 Releases）
+dist/
+out/
+release/
+*.zip
+
+# 用户数据（首次运行会在程序目录自动生成，不入库）
+config/settings.json
+config/theme.json
+data/
+
+# 系统 / 编辑器
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.log
