@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --publish never",
+    "dist:portable": "electron-builder --win portable --publish never",
     "dist:dir": "electron-builder --win --dir"
   },
   "devDependencies": {
@@ -59,6 +60,9 @@
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "To-do King-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "To-do King-${version}-portable.${ext}"
     }
   }
 }

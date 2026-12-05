@@ -108,21 +108,24 @@ git tag v1.3.0
 git push origin v1.3.0
 ```
 
-版本号只有 `package.json` 一处：exe 的文件版本、两个 exe 的文件名、Release 附件名都跟着它走。
+版本号只有 `package.json` 一处：exe 的文件版本、exe 的文件名、Release 附件名都跟着它走。
 
 ### 本地打包
 
 ```bash
 npm install
-npm run dist        # 产物：dist/To-do King-Setup-x.y.z.exe（单个安装包）
-npm run dist:dir    # 只解包不封装，产物：dist/win-unpacked/（排查用）
+npm run dist:portable  # 本地调试用：dist/To-do King-x.y.z-portable.exe（免安装，双击即用）
+npm run dist           # 发版用：dist/To-do King-Setup-x.y.z.exe（单个安装包）
+npm run dist:dir       # 只解包不封装，产物：dist/win-unpacked/（排查用）
 ```
 
-- 打包用 **electron-builder**，`build` 配置就在 `package.json` 里，只出一个单文件安装包：
-  - `nsis` → `To-do King-Setup-x.y.z.exe`（向导式安装、可选目录、建桌面/开始菜单快捷方式、装完自动运行）
+- 打包用 **electron-builder**，`build` 配置就在 `package.json` 里，两个目标都是一份文件：
+  - `nsis` → `To-do King-Setup-x.y.z.exe`（向导式安装、可选目录、建桌面/开始菜单快捷方式、装完自动运行）——**只有它会走 CI、挂到 Release**
+  - `portable` → `To-do King-x.y.z-portable.exe`（免安装、双击即用，运行时自解压到 `%TEMP%`）——**只在本地 `npm run dist:portable` 时产出，CI 不构建、不上传**
+- 免安装版的数据落在真身 exe 旁边：程序靠 electron-builder 给的 `PORTABLE_EXECUTABLE_DIR` 把 `config/`、`data/` 写到**真身所在目录**；开机自启的快捷方式用 `PORTABLE_EXECUTABLE_FILE` 指向真身，不会指到临时副本
   - `scripts/*.ps1` 会被当作 **extraResources** 放到 `resources/scripts`，因为 PowerShell 读不了 asar 包内的虚拟路径
 - `--publish never` 是必须的：electron-builder 在 CI 里默认会尝试自己往 GitHub Releases 传产物，没有 `GH_TOKEN` 就报错中断，发布统一交给 workflow 里的 `action-gh-release`
-- 手动发版：`npm run dist` → 把 `dist/To-do King-Setup-x.y.z.exe` 传到 GitHub Releases
+- 手动发版：`npm run dist` → 把 `dist/To-do King-Setup-x.y.z.exe` 传到 GitHub Releases（不要传 portable）
 - 本地打包下载 Electron / NSIS 慢时，先设国内镜像：
   ```powershell
   $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
