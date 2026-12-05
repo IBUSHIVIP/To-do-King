@@ -66,14 +66,14 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           Write-Host "当前版本：$version"
 
-      - name: 打包成单个 exe（安装版 + 绿色版）
+      - name: 打包成安装版 exe
         shell: pwsh
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm run dist
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-ChildItem dist -File | ForEach-Object {
+          Get-ChildItem dist -File -Filter *.exe | ForEach-Object {
             Write-Host ("{0}  {1} MB" -f $_.Name, [math]::Round($_.Length / 1MB, 1))
           }
 

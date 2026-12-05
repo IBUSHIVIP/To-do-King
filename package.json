@@ -1,7 +1,7 @@
 {
   "name": "todo-king",
   "productName": "To-do King",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "顶部吸附式灵动岛桌面待办组件，内容来自本地 .md，附带正在播放面板",
   "main": "app/main.js",
   "author": "wangzhanjie",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win",
+    "dist": "electron-builder --win --publish never",
     "dist:dir": "electron-builder --win --dir"
   },
   "devDependencies": {
@@ -37,17 +37,12 @@
       }
     ],
     "asar": true,
+    "publish": null,
     "win": {
       "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
           "arch": [
             "x64"
           ]
@@ -64,9 +59,6 @@
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "To-do King-Setup-${version}.${ext}"
-    },
-    "portable": {
-      "artifactName": "To-do King-${version}-portable.${ext}"
     }
   }
 }
