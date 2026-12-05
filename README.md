@@ -31,7 +31,9 @@
 
 ## 快速开始
 
-**下载安装包（推荐）**：到 [Releases](../../releases) 下载最新的 `To-do King-x.y.z-win32-x64.zip`，解压后双击 `To-do King.exe`。仓库只放源码，exe 只走 Releases。
+**下载安装包（推荐）**：到 [Releases](../../releases) 下载 `To-do King-Setup-x.y.z.exe`，双击安装（会问要不要换安装目录、装完自动运行、桌面留快捷方式）。
+
+**喜欢绿色版**：同一个 Release 里的 `To-do King-x.y.z-portable.exe` 是单个 exe，双击就启动、不用安装，`config/`、`data/` 会生成在它旁边，整个文件夹拷走就能换机器。仓库只放源码，exe 只走 Releases。
 
 **从源码跑**：
 
@@ -96,8 +98,8 @@ To-do King/
 
 | 触发 | 结果 |
 | --- | --- |
-| push 到 `main` / `dev` / 合并 PR | 构建 Windows x64 包，zip 传到本次运行的 **Artifacts**（保留 30 天） |
-| push `v*` 标签 | 构建 + 自动创建 GitHub **Release**，把 zip 挂到附件 |
+| push 到 `main` / `dev` / 合并 PR | 构建两个单文件 exe（安装版 + 绿色版），传到本次运行的 **Artifacts**（保留 30 天） |
+| push `v*` 标签 | 构建 + 自动创建 GitHub **Release**，把两个 exe 挂到附件 |
 | 手动 Run workflow | 同第一行，方便临时出包 |
 
 发版只要两步：
@@ -108,18 +110,27 @@ git tag v1.3.0
 git push origin v1.3.0
 ```
 
-版本号只有 `package.json` 一处：exe 的文件版本、zip 文件名、Release 附件名都跟着它走。
+版本号只有 `package.json` 一处：exe 的文件版本、两个 exe 的文件名、Release 附件名都跟着它走。
 
 ### 本地打包
 
 ```bash
 npm install
-npm run dist        # 产物：dist/To-do King-win32-x64/
+npm run dist        # 产物：dist/To-do King-Setup-x.y.z.exe + dist/To-do King-x.y.z-portable.exe
+npm run dist:dir    # 只解包不封装，产物：dist/win-unpacked/（排查用）
 ```
 
-- `scripts/*.ps1` 会被当作 **extra-resource** 放到 `resources/scripts`，因为 PowerShell 读不了 asar 包内的虚拟路径
-- 打包后 `data/` 与 `config/` 跟着 exe 走，可以直接当绿色版拷走
-- 手动发版：`npm run dist` → 把 `dist/To-do King-win32-x64/` 压成 zip → 传到 GitHub Releases
+- 打包用 **electron-builder**，`build` 配置就在 `package.json` 里，两个目标都是一份文件：
+  - `nsis` → 安装版 `To-do King-Setup-x.y.z.exe`（向导式安装、可选目录、建桌面/开始菜单快捷方式、装完自动运行）
+  - `portable` → 绿色版 `To-do King-x.y.z-portable.exe`（双击即用，运行时自解压到 `%TEMP%`）
+- `scripts/*.ps1` 会被当作 **extraResources** 放到 `resources/scripts`，因为 PowerShell 读不了 asar 包内的虚拟路径
+- 绿色版解压后在临时目录运行，所以程序靠 electron-builder 给的 `PORTABLE_EXECUTABLE_DIR` 把 `config/`、`data/` 落到**真身 exe** 旁边；开机自启的快捷方式用 `PORTABLE_EXECUTABLE_FILE` 指向真身，不会指到临时副本
+- 手动发版：`npm run dist` → 把 `dist/` 里那两个 exe 传到 GitHub Releases
+- 本地打包下载 Electron / NSIS 慢时，先设国内镜像：
+  ```powershell
+  $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+  $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+  ```
 
 ## 待办文件怎么写
 

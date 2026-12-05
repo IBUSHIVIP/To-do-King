@@ -18,8 +18,16 @@ const { NowPlaying } = require('./now-playing');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
 const APP_DIR = path.join(__dirname, '..');
+/* 绿色版（electron-builder 的 portable 目标）会把程序解到 %TEMP% 再跑，
+   此时 process.execPath 指向临时目录，真正的 exe 位置由这两个环境变量给出 */
+const PORTABLE_DIR = process.env.PORTABLE_EXECUTABLE_DIR || '';
+const PORTABLE_EXE = process.env.PORTABLE_EXECUTABLE_FILE || '';
 /* 数据根（开发时=项目根；打包后=exe 所在目录，方便绿色版） */
-const BASE_DIR = app.isPackaged ? path.dirname(process.execPath) : APP_DIR;
+const BASE_DIR = app.isPackaged
+  ? (PORTABLE_DIR || path.dirname(process.execPath))
+  : APP_DIR;
+/* 真实可执行文件路径：开机自启的快捷方式要指向它，不能指到临时目录 */
+const REAL_EXE = PORTABLE_EXE || process.execPath;
 
 const DATA_DIR = path.join(BASE_DIR, 'data');
 const CONFIG_DIR = path.join(BASE_DIR, 'config');
@@ -582,9 +590,9 @@ const STARTUP_LNK = path.join(
 );
 
 function startupTarget() {
-  // 打包版直接指向 exe；源码版指向 electron.exe 并把项目目录当参数
+  // 打包版直接指向 exe（绿色版要指真身，不能指 %TEMP% 里的临时副本）
   return app.isPackaged
-    ? { target: process.execPath, args: '' }
+    ? { target: REAL_EXE, args: '' }
     : { target: process.execPath, args: `"${app.getAppPath()}"` };
 }
 

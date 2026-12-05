@@ -9,10 +9,64 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-packager . \"To-do King\" --platform=win32 --arch=x64 --out=dist --overwrite --asar --extra-resource=scripts --icon=assets/icon.ico --ignore=\"^/dist\" --ignore=\"^/docs\" --ignore=\"^/data\" --ignore=\"^/config\" --ignore=\"^/node_modules/.cache\""
+    "dist": "electron-builder --win",
+    "dist:dir": "electron-builder --win --dir"
   },
   "devDependencies": {
     "electron": "^33.4.11",
-    "electron-packager": "^17.1.2"
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.wangzhanjie.todoking",
+    "productName": "To-do King",
+    "copyright": "Copyright © 2026 wangzhanjie",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "app/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts",
+        "to": "scripts"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "To-do King",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "To-do King-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "To-do King-${version}-portable.${ext}"
+    }
   }
 }
