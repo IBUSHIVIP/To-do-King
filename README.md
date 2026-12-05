@@ -81,13 +81,19 @@ To-do King/
 
 ## 打包与发布
 
+### 分支模型
+
+- `main`：只放能跑的稳定版，改动一律从 `dev` 合并进来
+- `dev`：日常开发都在这条分支上，push 上去同样会自动出包，随便折腾
+- 发版：先合并 `dev → main`，再把 `package.json` 的 version +1、打 `v*` 标签
+
 ### 自动打包（GitHub Actions）
 
 仓库里的 `.github/workflows/build.yml` 已经把打包全自动化了：
 
 | 触发 | 结果 |
 | --- | --- |
-| push 到 `main` / 合并 PR | 构建 Windows x64 包，zip 传到本次运行的 **Artifacts**（保留 30 天） |
+| push 到 `main` / `dev` / 合并 PR | 构建 Windows x64 包，zip 传到本次运行的 **Artifacts**（保留 30 天） |
 | push `v*` 标签 | 构建 + 自动创建 GitHub **Release**，把 zip 挂到附件 |
 | 手动 Run workflow | 同第一行，方便临时出包 |
 
