@@ -1,11 +1,25 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('todoApi', {
   init: () => ipcRenderer.invoke('app:init'),
 
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+
+  /* 拖放：Electron 32+ 拿真实路径只能走 webUtils */
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch (err) {
+      return '';
+    }
+  },
+  readTextFile: (p) => ipcRenderer.invoke('fs:read-text', p),
+
+  /* 开机自启动 */
+  getAutoStart: () => ipcRenderer.invoke('app:autostart-get'),
+  setAutoStart: (on) => ipcRenderer.invoke('app:autostart-set', !!on),
 
   /* 主题 */
   updateTheme: (patch) => ipcRenderer.invoke('theme:update', patch),

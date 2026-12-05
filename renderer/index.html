@@ -65,8 +65,9 @@
         </div>
       </header>
 
-      <!-- 分类切换 -->
+      <!-- 分类切换：背景块跟着选中项滑动 -->
       <nav class="tabs" id="tabs">
+        <i class="tabs__thumb" aria-hidden="true"></i>
         <button class="tab is-active" data-tab="todo" type="button">待办</button>
         <button class="tab" data-tab="music" type="button">
           音乐<i class="tab__dot" id="tabDot" hidden></i>
@@ -169,6 +170,19 @@
 
       <div class="toast" id="toast"></div>
 
+      <!-- 拖入 .md 时的提示层 -->
+      <div class="dropmask" id="dropMask" hidden>
+        <span class="dropmask__ico">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
+               stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 16V4M7 9l5-5 5 5"></path>
+            <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+          </svg>
+        </span>
+        <b>松开以导入 .md</b>
+        <small>新待办会合并进当前文件，重复的自动跳过</small>
+      </div>
+
       <!-- 设置面板（覆盖整张卡片） -->
       <section class="panel" id="panel" aria-hidden="true">
         <div class="panel__hd">
@@ -180,6 +194,7 @@
           </button>
           <span>组件设置</span>
         </div>
+        <div class="outline" id="panelOutline"></div>
         <div class="panel__body" id="panelBody"></div>
       </section>
     </div>

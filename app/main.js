@@ -37,7 +37,7 @@ const DEFAULT_MD = path.join(DATA_DIR, 'todos.md');
 const CARD_W = 400;
 const CARD = {
   dock: { w: CARD_W, h: 40 },
-  open: { w: CARD_W, h: 540 }
+  open: { w: CARD_W, h: 552 }
 };
 const PADX = 14;
 const PADB_DOCK = 10;
@@ -259,8 +259,32 @@ function metrics(mode) {
   };
 }
 
-/* 灵动岛式形变：窗口从椭圆胶囊平滑长成面板（带一点回弹）
-   宽度两个状态一致，所以实际上只有高度在变 */
+/* 标准 cubic-bezier 求值：让窗口补间的手感可以由曲线精确控制 */
+function cubicBezier(x1, y1, x2, y2) {
+  const ca = (a, b) => 1 - 3 * b + 3 * a;
+  const cb = (a, b) => 3 * b - 6 * a;
+  const cc = (a) => 3 * a;
+  const calc = (t, a, b) => ((ca(a, b) * t + cb(a, b)) * t + cc(a)) * t;
+  const slope = (t, a, b) => 3 * ca(a, b) * t * t + 2 * cb(a, b) * t + cc(a);
+  return (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 6; i += 1) {
+      const err = calc(t, x1, x2) - x;
+      if (Math.abs(err) < 1e-5) break;
+      const s = slope(t, x1, x2);
+      if (Math.abs(s) < 1e-6) break;
+      t -= err / s;
+    }
+    t = Math.min(1, Math.max(0, t));
+    return calc(t, y1, y2);
+  };
+}
+
+/* 灵动岛式形变：窗口从圆角小条平滑长成面板
+   宽度两个状态一致，所以实际上只有高度在变；
+   展开用带一点点过冲的缓动，收起干脆利落 */
 function morphTo(mode, animate) {
   const target = metrics(mode).bounds;
   const from = win.getBounds();
@@ -272,16 +296,10 @@ function morphTo(mode, animate) {
     return;
   }
 
-  const dur = mode === 'open' ? 380 : 240;
-  const start = Date.now();
-  // 展开时背部轻微过冲（弹性），收起重在“干脆”
+  const dur = mode === 'open' ? 470 : 300;
   const ease = mode === 'open'
-    ? (t) => {
-        const c1 = 1.04;
-        const c3 = c1 + 1;
-        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-      }
-    : (t) => 1 - Math.pow(1 - t, 4);
+    ? cubicBezier(0.18, 1.09, 0.32, 1)   // 先冲快一点，尾巴柔和地贴住
+    : cubicBezier(0.4, 0, 0.22, 1);
 
   state.animating = true;
   const step = () => {
@@ -298,12 +316,13 @@ function morphTo(mode, animate) {
       height: Math.max(1, Math.round(from.height + (target.height - from.height) * e))
     });
     if (p < 1) {
-      state.morphTimer = setTimeout(step, 10);
+      state.morphTimer = setTimeout(step, 8);
     } else {
       state.animating = false;
       win.setBounds(target);
     }
   };
+  const start = Date.now();
   step();
 }
 
@@ -340,7 +359,7 @@ function applyMode(mode, opts) {
       if (state.mode !== 'dock' || seq !== state.seq) return;
       state.lastSentSeq = seq;
       send('ui:mode', payload);
-    }, 190);
+    }, 230);
   } else {
     state.lastSentSeq = seq;
     send('ui:mode', payload);
@@ -535,6 +554,53 @@ function startHealWatch() {
   }, 1200);
 }
 
+/* ---------------- 开机自启动（写「启动」文件夹里的快捷方式） ---------------- */
+
+const STARTUP_LNK = path.join(
+  app.getPath('appData'),
+  'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup',
+  'To-do King.lnk'
+);
+
+function startupTarget() {
+  // 打包版直接指向 exe；源码版指向 electron.exe 并把项目目录当参数
+  return app.isPackaged
+    ? { target: process.execPath, args: '' }
+    : { target: process.execPath, args: `"${app.getAppPath()}"` };
+}
+
+function getAutoStart() {
+  try {
+    if (!fs.existsSync(STARTUP_LNK)) return false;
+    const lnk = shell.readShortcutLink(STARTUP_LNK);
+    return !!lnk && !!lnk.target && fs.existsSync(lnk.target);
+  } catch {
+    return false;
+  }
+}
+
+function setAutoStart(on) {
+  try {
+    if (!on) {
+      if (fs.existsSync(STARTUP_LNK)) fs.unlinkSync(STARTUP_LNK);
+      return { ok: true, on: false };
+    }
+    fs.mkdirSync(path.dirname(STARTUP_LNK), { recursive: true });
+    const t = startupTarget();
+    const ok = shell.writeShortcutLink(STARTUP_LNK, 'create', {
+      target: t.target,
+      args: t.args,
+      cwd: path.dirname(t.target),
+      description: 'To-do King 桌面待办',
+      icon: t.target,
+      iconIndex: 0
+    });
+    return ok ? { ok: true, on: true } : { ok: false, error: '写入启动项失败' };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+}
+
 /* ---------------- 托盘 ---------------- */
 
 function toggleVisible() {
@@ -662,9 +728,31 @@ function registerIpc() {
       md,
       paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR },
       now: nowPlaying ? nowPlaying.get() : null,
+      autoStart: getAutoStart(),
       version: app.getVersion(),
       platform: process.platform
     };
+  });
+
+  ipcMain.handle('fs:read-text', (_e, p) => {
+    try {
+      const target = String(p || '');
+      if (!target || !fs.existsSync(target)) return { ok: false, error: '找不到这个文件' };
+      const st = fs.statSync(target);
+      if (!st.isFile()) return { ok: false, error: '这不是文件' };
+      if (st.size > 4 * 1024 * 1024) return { ok: false, error: '文件太大，超过 4MB' };
+      return { ok: true, path: target, content: fs.readFileSync(target, 'utf8') };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+
+  ipcMain.handle('app:autostart-get', () => getAutoStart());
+
+  ipcMain.handle('app:autostart-set', (_e, on) => {
+    const res = setAutoStart(!!on);
+    refreshTray();
+    return res;
   });
 
   ipcMain.handle('settings:update', (_e, patch) => {

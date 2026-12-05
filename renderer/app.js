@@ -27,6 +27,8 @@ const els = {
   btnBack: $('btnBack'),
   panel: $('panel'),
   panelBody: $('panelBody'),
+  panelOutline: $('panelOutline'),
+  dropMask: $('dropMask'),
   composer: $('composer'),
   composerInput: $('composerInput'),
   composerGroup: $('composerGroup'),
@@ -94,6 +96,7 @@ const state = {
   nowAt: 0,
   panelOpen: false,
   composerOpen: false,
+  autoStart: false,
   hover: false,
   pointerY: null,
   scrollRaf: 0,
@@ -265,22 +268,20 @@ function render() {
   const done = tasks.filter((t) => t.done).length;
   const globalPercent = total ? done / total : 0;
 
-  const firstGroup = parsed.nodes.find((n) => n.kind === 'group');
   const active = state.group === null ? null : sections.find((s) => s.line === state.group) || null;
-  const scope = active || (firstGroup ? sections.find((s) => s.line === firstGroup.line) : null);
 
   renderGroupBar(sections);
 
-  // 头部：选中了某个标题就只看它，否则沿用第一组
-  els.hdTitle.textContent = scope ? (scope.text || '待办') : '待办清单';
-  state.head = {
-    title: scope ? (scope.text || '待办') : '待办清单',
-    sub: scope
-      ? (scope.total ? `${scope.total} 项待办 · 已完成 ${scope.done}` : '这个标题下还没有待办')
-      : (total ? `${total} 项待办 · 已完成 ${done}` : '暂无待办')
-  };
+  // 头部：选了某个标题就只看它；「全部」就显示整份文件的合计，
+  // 别再拿第一组冒充（之前切到全部后标题还挂着「5号的待办事件」）
+  const headTitle = active ? (active.text || '待办') : (total ? '全部待办' : '待办清单');
+  const headSub = active
+    ? (active.total ? `${active.total} 项待办 · 已完成 ${active.done}` : '这个标题下还没有待办')
+    : (total ? `${total} 项待办 · 已完成 ${done}` : '暂无待办');
+  els.hdTitle.textContent = headTitle;
+  state.head = { title: headTitle, sub: headSub };
 
-  const percent = scope && scope.total ? scope.done / scope.total : globalPercent;
+  const percent = active && active.total ? active.done / active.total : globalPercent;
   els.hdArc.style.strokeDashoffset = String(ringOffset(RING_HD, percent));
   els.progress.title = `完成 ${Math.round(percent * 100)}%`;
   renderHeader();
@@ -302,7 +303,12 @@ function render() {
   refreshDockTitle();
 
   const keepTop = els.scroller.scrollTop;
-  els.list.innerHTML = buildList(parsed.nodes, active ? null : (firstGroup ? firstGroup.line : null), active);
+  // 「全部」时列表里把每个标题都显示出来（头部已经改成「全部待办」，不会重复）
+  els.list.innerHTML = buildList(parsed.nodes, null, active);
+  // 给每一行编号，展开动画按这个序号错峰浮现
+  Array.from(els.list.children).forEach((el, i) => {
+    el.style.setProperty('--ri', String(Math.min(i, 12)));
+  });
   const isEmpty = active ? active.total === 0 : (total === 0 && parsed.nodes.length === 0);
   els.empty.hidden = !isEmpty;
   els.scroller.style.visibility = isEmpty ? 'hidden' : 'visible';
@@ -438,6 +444,227 @@ function renderMusic() {
 }
 
 /* ---------------- 分类切换 ---------------- */
+
+/* ---------------- 拖入 .md：合并新增，不覆盖原文件 ---------------- */
+
+const RE_TASK_LINE = /^(\s*)[-*+]\s+\[([ xX])\]\s*(.*)$/;
+
+function rawTaskText(line) {
+  const m = String(line || '').match(RE_TASK_LINE);
+  return m ? m[3] : String(line || '');
+}
+
+function normTask(text) {
+  return String(text || '')
+    .replace(/^\s*!{1,2}\s*/, '')   // 优先级标记不参与去重
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/* 从标题里抠出日期，用来给新分组找插入位置：2026年12月6号 / 12-06 / 2026/12/6 都认 */
+function dateKey(text) {
+  const s = String(text || '');
+  let m = s.match(/(\d{4})\s*[年\-\/\.]\s*(\d{1,2})\s*[月\-\/\.]\s*(\d{1,2})/);
+  let y = null;
+  let mo = null;
+  let d = null;
+  if (m) {
+    y = Number(m[1]);
+    mo = Number(m[2]);
+    d = Number(m[3]);
+  } else {
+    m = s.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?/);
+    if (m) {
+      mo = Number(m[1]);
+      d = Number(m[2]);
+    }
+  }
+  if (mo == null || d == null) return null;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  if (y == null) y = new Date().getFullYear();
+  return y * 10000 + mo * 100 + d;
+}
+
+/* 把另一个 md 里的待办并进来：同标题的追加到该组末尾，新标题按日期插到合适位置 */
+async function mergeImported(content, fileName) {
+  const curLines = lines();
+  const curNodes = MD.parse(state.md.content).nodes;
+  const curSecs = MD.sections(curNodes).filter((s) => s.line >= 0);
+
+  const seen = new Set(
+    curNodes.filter((n) => n.kind === 'task').map((n) => normTask(rawTaskText(curLines[n.line])))
+  );
+  const byTitle = new Map(curSecs.map((s) => [String(s.text || '').trim().toLowerCase(), s]));
+
+  const doc = MD.parse(content);
+  const impLines = content.split(/\r?\n/);
+  let impSecs = MD.sections(doc.nodes).filter((s) => s.line >= 0);
+
+  // 对方文件没写标题：当成一个以文件名命名的新分组
+  if (!impSecs.length) {
+    const loose = doc.nodes.filter((n) => n.kind === 'task');
+    if (!loose.length) return { added: 0, skipped: 0 };
+    impSecs = [{
+      line: -1,
+      level: 1,
+      text: String(fileName || '导入的待办').replace(/\.(md|markdown|txt)$/i, ''),
+      tasks: loose
+    }];
+  }
+
+  const inserts = [];
+  let added = 0;
+  let skipped = 0;
+
+  impSecs.forEach((sec) => {
+    const fresh = [];
+    (sec.tasks || []).forEach((t) => {
+      const raw = rawTaskText(impLines[t.line]).trim();
+      if (!raw) return;
+      const key = normTask(raw);
+      if (seen.has(key)) {
+        skipped += 1;
+        return;
+      }
+      seen.add(key);
+      added += 1;
+      fresh.push(`- [${t.done ? 'x' : ' '}] ${raw}`);
+    });
+    if (!fresh.length) return;
+
+    const hit = byTitle.get(String(sec.text || '').trim().toLowerCase());
+    if (hit) {
+      // 已有同名标题：补在这一组最后一条待办后面
+      const at = hit.tasks.length ? hit.tasks[hit.tasks.length - 1].line + 1 : hit.line + 1;
+      inserts.push({ at, list: fresh });
+      return;
+    }
+
+    // 新标题：按日期插到第一个更晚的分组前面，找不到就放文件末尾
+    const key = dateKey(sec.text);
+    let at = curLines.length;
+    if (key != null) {
+      const later = curSecs.find((s2) => {
+        const k2 = dateKey(s2.text);
+        return k2 != null && k2 > key;
+      });
+      if (later) at = later.line;
+    }
+    const lv = '#'.repeat(Math.min(6, Math.max(1, sec.level || 1)));
+    const block = ['', `${lv} ${sec.text || '导入的待办'}`, '', ...fresh];
+    // 插到文件最开头时不要留一个空行
+    if (at === 0) block.shift();
+    inserts.push({ at, list: block });
+  });
+
+  if (!added) return { added: 0, skipped };
+
+  // 从后往前插，前面记录的原始行号才不会错位
+  inserts.sort((a, b) => b.at - a.at).forEach((ins) => {
+    curLines.splice(ins.at, 0, ...ins.list);
+  });
+
+  state.group = null;
+  await commit(curLines);
+  return { added, skipped };
+}
+
+/* ---------------- 拖放 ---------------- */
+
+let dragDepth = 0;
+let dragTimer = 0;
+
+function dragHasFiles(e) {
+  const t = e.dataTransfer && e.dataTransfer.types;
+  return !!t && Array.from(t).indexOf('Files') >= 0;
+}
+
+function showDropMask(on) {
+  els.dropMask.hidden = !on;
+}
+
+function endDrag() {
+  dragDepth = 0;
+  clearTimeout(dragTimer);
+  dragTimer = 0;
+  showDropMask(false);
+  api.setBusy(state.panelOpen || state.composerOpen);
+}
+
+window.addEventListener('dragenter', (e) => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth += 1;
+  // 吸附态太小，拖东西过来先展开，不然没地方放
+  if (state.mode !== 'open') api.setMode('open');
+  api.setBusy(true);
+  showDropMask(true);
+});
+
+window.addEventListener('dragover', (e) => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  showDropMask(true);
+  // 拖到窗口外松手时收不到 drop/leave，用这个兜底把状态复原
+  clearTimeout(dragTimer);
+  dragTimer = setTimeout(() => {
+    dragTimer = 0;
+    if (dragDepth) endDrag();
+  }, 1500);
+});
+
+window.addEventListener('dragleave', (e) => {
+  if (!dragHasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) endDrag();
+});
+
+window.addEventListener('drop', async (e) => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  // 先清掉遮罩但保持 busy，导入过程中别自动收起
+  dragDepth = 0;
+  clearTimeout(dragTimer);
+  dragTimer = 0;
+  showDropMask(false);
+  api.setBusy(true);
+
+  try {
+  const files = Array.from(e.dataTransfer.files || []);
+  if (!files.length) return;
+  if (state.panelOpen) openPanel(false);
+
+  let added = 0;
+  let skipped = 0;
+  let bad = 0;
+
+  for (const f of files) {
+    const p = (api.getPathForFile && api.getPathForFile(f)) || '';
+    if (!/\.(md|markdown|txt)$/i.test(p || f.name || '')) {
+      bad += 1;
+      continue;
+    }
+    const res = await api.readTextFile(p);
+    if (!res || !res.ok) {
+      toast(res && res.error ? res.error : '读取失败');
+      bad += 1;
+      continue;
+    }
+    const r = await mergeImported(res.content, f.name || basename(p));
+    added += r.added;
+    skipped += r.skipped;
+  }
+
+  if (bad) toast('只支持拖入 .md 文件');
+  else if (added) toast(`已导入 ${added} 条待办${skipped ? `，跳过 ${skipped} 条重复` : ''}`);
+  else if (skipped) toast(`没有新的待办，${skipped} 条都已存在`);
+  else toast('这个文件里没有待办');
+  } finally {
+    endDrag();
+  }
+});
 
 function setTab(tab) {
   state.tab = tab === 'music' ? 'music' : 'todo';
@@ -669,7 +896,7 @@ function applyModeEvent(payload) {
   els.card.dataset.state = payload.mode;
   els.card.classList.remove('is-closing');
   if (payload.mode === 'open') {
-    if (changed) flash('is-opening', 400);
+    if (changed) flash('is-opening', 820);
     // 每次展开都从头看
     requestAnimationFrame(() => {
       els.scroller.scrollTop = 0;
@@ -1033,11 +1260,47 @@ function setRow(title, control, valueEl) {
   return row;
 }
 
-function sectionTitle(text) {
+function sectionTitle(text, key) {
   const el = document.createElement('div');
   el.className = 'sect';
   el.textContent = text;
+  if (key) el.dataset.sect = key;
   return el;
+}
+
+/* 设置大纲：把面板里的每个分组做成胶囊，点击滚过去，滚动时高亮当前分组 */
+function paintOutline() {
+  if (!state.panelOpen) return;
+  const btns = Array.from(els.panelOutline.children);
+  if (!btns.length) return;
+  const bodyBox = els.panelBody.getBoundingClientRect();
+  const secs = Array.from(els.panelBody.querySelectorAll('.sect'));
+  let idx = 0;
+  secs.forEach((s, i) => {
+    if (s.getBoundingClientRect().top - bodyBox.top <= 46) idx = i;
+  });
+  btns.forEach((b, i) => b.classList.toggle('is-on', i === idx));
+}
+
+function buildOutline() {
+  const secs = Array.from(els.panelBody.querySelectorAll('.sect'));
+  els.panelOutline.innerHTML = '';
+  secs.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = s.textContent;
+    b.dataset.idx = String(i);
+    b.addEventListener('click', () => {
+      const top = s.getBoundingClientRect().top - els.panelBody.getBoundingClientRect().top
+        + els.panelBody.scrollTop - 4;
+      els.panelBody.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      paintOutline();
+      b.classList.add('is-on');
+    });
+    els.panelOutline.append(b);
+  });
+  els.panelOutline.hidden = !secs.length;
+  paintOutline();
 }
 
 function makeSlider(key, min, max, step, unit, digits) {
@@ -1089,7 +1352,7 @@ function buildPanel() {
   body.innerHTML = '';
 
   /* ------- 主题配色 ------- */
-  body.append(sectionTitle('配色'));
+  body.append(sectionTitle('配色', 'theme'));
 
   const t = state.theme || { mode: 'auto', accent: '#4c6fff', scheme: 'dark' };
   const modeRow = document.createElement('div');
@@ -1200,7 +1463,7 @@ function buildPanel() {
   body.append(note);
 
   /* ------- 文字 ------- */
-  body.append(sectionTitle('文字'));
+  body.append(sectionTitle('文字', 'type'));
 
   if (!fontsCache) fontsCache = detectFonts();
   const selWrap = document.createElement('div');
@@ -1304,18 +1567,23 @@ function buildPanel() {
   body.append(setRow('长文本', clampSel));
 
   /* ------- 外观 ------- */
-  body.append(sectionTitle('外观'));
+  body.append(sectionTitle('外观', 'look'));
   body.append(setRow('背景浓度', makeSlider('surface', 0.55, 1, 0.02, '', 2)));
   body.append(setRow('卡片圆角', makeSlider('radius', 12, 40, 1, 'px', 0)));
   body.append(setRow('整体缩放', makeSlider('scale', 0.8, 1.5, 0.05, '', 2)));
 
   /* ------- 行为 ------- */
-  body.append(sectionTitle('行为'));
+  body.append(sectionTitle('行为', 'behavior'));
   body.append(setRow('吸附顶部（悬停展开）', makeSwitch('dock')));
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
+  body.append(setRow('开机自启动', makeAutoStartSwitch()));
+  const startupNote = document.createElement('div');
+  startupNote.className = 'note';
+  startupNote.textContent = '开机自启动是在「启动」文件夹里放一个快捷方式，随时可以在这里关掉；绿色版换了存放位置后需要重新开一次。';
+  body.append(startupNote);
 
   /* ------- 数据源 ------- */
-  body.append(sectionTitle('数据源'));
+  body.append(sectionTitle('数据源', 'source'));
   const pathRow = document.createElement('div');
   pathRow.className = 'set set--stack';
   const pl = document.createElement('span');
@@ -1351,6 +1619,31 @@ function buildPanel() {
   pr.append(pathText, choose, reloadMd);
   pathRow.append(pl, pr);
   body.append(pathRow);
+
+  buildOutline();
+}
+
+/* 开机自启动：读的是系统「启动」文件夹里的快捷方式，不是本地配置 */
+function makeAutoStartSwitch() {
+  const btn = document.createElement('button');
+  btn.className = 'switch';
+  btn.type = 'button';
+  const paint = (on) => btn.setAttribute('aria-checked', String(!!on));
+  paint(state.autoStart);
+
+  btn.addEventListener('click', async () => {
+    const next = btn.getAttribute('aria-checked') !== 'true';
+    paint(next);
+    const res = await api.setAutoStart(next);
+    if (res && res.ok) {
+      state.autoStart = next;
+      toast(next ? '已开启开机自启动' : '已关闭开机自启动');
+    } else {
+      paint(!next);
+      toast((res && res.error) || '设置开机自启动失败');
+    }
+  });
+  return btn;
 }
 
 /* ---------------- 启动 ---------------- */
@@ -1358,6 +1651,7 @@ function buildPanel() {
 async function init() {
   const data = await api.init();
   state.md = data.md;
+  state.autoStart = !!data.autoStart;
   applyTheme(data.theme);
   applySettings(data.settings);
   state.geometry = data.geometry || state.geometry;
@@ -1400,6 +1694,16 @@ async function init() {
   api.onMode((payload) => applyModeEvent(payload));
 
   api.onOpenSettings(() => openPanel(true));
+
+  // 设置面板滚动时更新大纲高亮
+  let outlineRaf = 0;
+  els.panelBody.addEventListener('scroll', () => {
+    if (outlineRaf) return;
+    outlineRaf = requestAnimationFrame(() => {
+      outlineRaf = 0;
+      paintOutline();
+    });
+  }, { passive: true });
   api.onWillCollapse(() => {
     els.card.classList.add('is-closing');
     setTimeout(() => els.card.classList.remove('is-closing'), 260);
@@ -1419,7 +1723,7 @@ async function init() {
     }
   });
 
-  if (state.mode === 'open') flash('is-opening', 360);
+  if (state.mode === 'open') flash('is-opening', 820);
 }
 
 init().catch((err) => {
