@@ -80,9 +80,9 @@ html, body {
   transition: box-shadow .3s ease;
 }
 
-/* dock：浮在屏幕顶部正中的椭圆胶囊 */
+/* dock：浮在屏幕顶部正中的圆角矩形小条 */
 .card[data-state="dock"] {
-  border-radius: 999px;
+  border-radius: 12px;
   cursor: pointer;
 }
 .card[data-state="dock"]:hover {
