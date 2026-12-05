@@ -66,12 +66,16 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 背景全部用「绝对长度」而不是百分比：
+     百分比渐变会跟着元素高度一起被拉伸，展开动画里每长高一帧就重新算一次颜色，
+     观感上就是面板底部那片颜色在「游动」+ 出现横向色带（格栅阴影）。
+     改成按展开态高度定死后，颜色分布固定，窗口长高只是多露出一点。 */
   background:
-    radial-gradient(120% 100% at 50% -40%, rgba(var(--accent-rgb), .22), transparent 62%),
-    radial-gradient(150% 90% at 6% -12%, rgba(255, 255, 255, var(--sheen-a)), transparent 58%),
+    radial-gradient(480px 552px at 50% -221px, rgba(var(--accent-rgb), .22), transparent 62%),
+    radial-gradient(600px 497px at 6% -66px, rgba(255, 255, 255, var(--sheen-a)), transparent 58%),
     linear-gradient(180deg,
-      rgba(var(--panel-a-rgb), var(--surf)) 0%,
-      rgba(var(--panel-b-rgb), var(--surf)) 100%);
+      rgba(var(--panel-a-rgb), var(--surf)) 0px,
+      rgba(var(--panel-b-rgb), var(--surf)) var(--open-h, 552px));
   box-shadow:
     var(--shadow),
     inset 0 0 0 1px rgba(var(--line-rgb), .1),
@@ -109,56 +113,68 @@ html, body {
   pointer-events: none;
 }
 
-/* 展开 / 收起：窗口外形由主进程补间，这里负责内容的“浮出”
-   思路：胶囊先淡出，面板稍微晚一点再淡入 + 上浮 + 轻微失焦，
-   列表行按顺序错峰出现，最后一道高光扫过，避免整块一起弹出来显得生硬 */
-.card.is-opening .page { animation: islandIn .46s cubic-bezier(.16, .92, .28, 1) .03s both; }
-.card.is-opening .dock { animation: dockOut .16s ease-in both; }
-.card.is-closing .page { animation: islandOut .15s ease-out both; }
-.card.is-docking .dock { animation: islandIn .26s cubic-bezier(.16, .92, .28, 1) both; }
+/* 展开 / 收起：窗口外形由主进程补间，这里负责内容的浮现
+   要点：
+   1) 展开时面板按展开态高度「一次成型」，窗口长高只是把它往下揭开，
+      所以内容不做缩放、不做位移，只做一次很短的淡入；
+   2) 绝不在大块元素上用 filter: blur() —— 窗口每帧改尺寸时，
+      模糊滤镜会按 tile 重新计算，接缝处就是一条条横向的「格栅」；
+   3) 列表行按顺序错峰淡入，最后一道路很淡的高光扫过，压住揭开的直线边。 */
+.card.is-opening .page { animation: pageIn .26s cubic-bezier(.2, .7, .2, 1) both; }
+.card.is-opening .dock { animation: dockOut .12s ease-out both; }
+.card.is-docking .dock { animation: islandIn .2s cubic-bezier(.2, .7, .2, 1) both; }
+/* 收起时不再给面板做淡出：内容按展开态高度定死，窗口往回收本身就是「卷帘」，
+   再叠一层透明度反而会出现「空壳子在缩」的画面 */
+
+/* 展开态：面板固定成展开时的高度（--open-h 由 app.js 从主进程拿到），
+   形变过程中不再跟着窗口高度重排 */
+.card[data-state="open"] .page {
+  flex: 0 0 auto;
+  height: var(--open-h, 552px);
+}
 
 /* 展开时列表逐行浮现（--ri 由 app.js 按行号写入，最多错峰 12 行） */
 .card.is-opening .list > * {
-  animation: rowIn .34s cubic-bezier(.2, .8, .2, 1) both;
-  animation-delay: calc(var(--ri, 0) * 13ms + 70ms);
+  animation: rowIn .28s cubic-bezier(.22, .7, .24, 1) both;
+  animation-delay: calc(var(--ri, 0) * 9ms + 50ms);
 }
 
-/* 展开瞬间的高光扫过 */
+/* 展开瞬间的高光扫过：很淡，只为盖住揭开那一瞬间的直线边 */
 .card.is-opening::after {
   content: "";
   position: absolute;
-  inset: -10% -40%;
+  inset: 0 -40%;
   z-index: 30;
   pointer-events: none;
   background: linear-gradient(102deg,
-    transparent 42%,
-    rgba(255, 255, 255, .16) 50%,
-    rgba(var(--accent-rgb), .12) 54%,
-    transparent 62%);
-  animation: sweep .78s cubic-bezier(.3, .6, .4, 1) both;
+    transparent 40%,
+    rgba(255, 255, 255, .10) 50%,
+    rgba(var(--accent-rgb), .08) 55%,
+    transparent 65%);
+  animation: sweep .62s cubic-bezier(.32, .55, .35, 1) both;
 }
 
+@keyframes pageIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 @keyframes islandIn {
-  0%   { opacity: 0; transform: translateY(-7px) scale(.974); filter: blur(7px); }
-  62%  { opacity: 1; }
-  100% { opacity: 1; transform: none; filter: none; }
+  0%   { opacity: 0; transform: translateY(-5px) scale(.976); }
+  60%  { opacity: 1; }
+  100% { opacity: 1; transform: none; }
 }
 @keyframes dockOut {
   from { opacity: 1; transform: none; }
-  to   { opacity: 0; transform: scale(.93); }
+  to   { opacity: 0; transform: scale(.96); }
 }
 @keyframes rowIn {
-  from { opacity: 0; transform: translateY(7px); }
+  from { opacity: 0; transform: translateY(5px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes sweep {
-  0%   { opacity: 0; transform: translateX(-55%); }
-  22%  { opacity: .85; }
-  100% { opacity: 0; transform: translateX(55%); }
-}
-@keyframes islandOut {
-  from { opacity: 1; transform: none; filter: none; }
-  to   { opacity: 0; transform: scale(.99); filter: blur(4px); }
+  0%   { opacity: 0; transform: translateX(-52%); }
+  25%  { opacity: .75; }
+  100% { opacity: 0; transform: translateX(52%); }
 }
 
 /* ---------------- 顶部小条 ---------------- */

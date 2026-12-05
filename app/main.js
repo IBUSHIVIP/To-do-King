@@ -250,6 +250,9 @@ function metrics(mode) {
     padx: PADX,
     padt: 0,
     padb,
+    // 展开态的逻辑高度（未乘缩放）：渲染层用它把面板一次性排好版，
+    // 形变过程中窗口只是「揭开」这块已经定型的画面，内部不再逐帧重排
+    openH: CARD.open.h,
     bounds: {
       x: Math.round(wa.x + (wa.width - width) / 2),
       y: wa.y + TOP_GAP,
@@ -283,8 +286,21 @@ function cubicBezier(x1, y1, x2, y2) {
 }
 
 /* 灵动岛式形变：窗口从圆角小条平滑长成面板
-   宽度两个状态一致，所以实际上只有高度在变；
-   展开用带一点点过冲的缓动，收起干脆利落 */
+   宽度两个状态一致，所以实际上只有高度在变。
+
+   缓动曲线的选择（人眼对「起步那一帧」和「落点」最敏感）：
+   - 起步不能有速度突变：y1 取 0.02，前 10% 的时间只走 2% 的距离，
+     相当于一个极短的蓄力，观感上是「推了一下才开始动」而不是「突然跳开」；
+   - 中段加速，40% 时间左右走完一半多一点；
+   - 后 60% 的时间只走剩下的部分，长尾减速，落点前几乎静止，
+     贴着目标高度停住 —— 这一段落是「舒服」的关键，太快会显得硬，太慢会显得卡。 */
+const MORPH = {
+  open: { dur: 440, step: 12, ease: cubicBezier(0.33, 0.02, 0.16, 1) },
+  dock: { dur: 300, step: 12, ease: cubicBezier(0.44, 0.02, 0.2, 1) }
+};
+// 调试用：TK_SLOW=5 把形变放慢 5 倍，方便逐帧看曲线
+const MORPH_SLOW = Number(process.env.TK_SLOW) || 1;
+
 function morphTo(mode, animate) {
   const target = metrics(mode).bounds;
   const from = win.getBounds();
@@ -296,10 +312,9 @@ function morphTo(mode, animate) {
     return;
   }
 
-  const dur = mode === 'open' ? 470 : 300;
-  const ease = mode === 'open'
-    ? cubicBezier(0.18, 1.09, 0.32, 1)   // 先冲快一点，尾巴柔和地贴住
-    : cubicBezier(0.4, 0, 0.22, 1);
+  const plan = MORPH[mode] || MORPH.open;
+  const dur = plan.dur * MORPH_SLOW;
+  const ease = plan.ease;
 
   state.animating = true;
   const step = () => {
@@ -316,7 +331,7 @@ function morphTo(mode, animate) {
       height: Math.max(1, Math.round(from.height + (target.height - from.height) * e))
     });
     if (p < 1) {
-      state.morphTimer = setTimeout(step, 8);
+      state.morphTimer = setTimeout(step, plan.step);
     } else {
       state.animating = false;
       win.setBounds(target);
@@ -343,6 +358,7 @@ function applyMode(mode, opts) {
     padx: m.padx,
     padt: m.padt,
     padb: m.padb,
+    openH: m.openH,
     animate,
     seq
   };
@@ -352,14 +368,17 @@ function applyMode(mode, opts) {
   clearTimeout(state.modeTimer);
   state.modeTimer = null;
 
-  // 收起时等形变快结束再换内容，避免小胶囊里塞着大面板的排版
+  // 收起时等形变快结束再换内容：面板先被「卷起」，最后 10% 才换成胶囊，
+  // 这样不会出现「大壳子里塞着一条小胶囊」的怪画面
   if (mode === 'dock' && animate) {
+    const plan = MORPH[mode] || MORPH.dock;
+    const holdMs = Math.max(60, Math.round(plan.dur * MORPH_SLOW * 0.9));
     state.modeTimer = setTimeout(() => {
       state.modeTimer = null;
       if (state.mode !== 'dock' || seq !== state.seq) return;
       state.lastSentSeq = seq;
       send('ui:mode', payload);
-    }, 230);
+    }, holdMs);
   } else {
     state.lastSentSeq = seq;
     send('ui:mode', payload);
@@ -724,7 +743,7 @@ function registerIpc() {
       settings: state.settings,
       theme: buildThemePayload(),
       mode: state.mode,
-      geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb },
+      geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb, openH: m.openH },
       md,
       paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR },
       now: nowPlaying ? nowPlaying.get() : null,

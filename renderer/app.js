@@ -85,7 +85,7 @@ const state = {
     scale: 1
   },
   theme: null,
-  geometry: { zoom: 1, padx: 14, padt: 0, padb: 10 },
+  geometry: { zoom: 1, padx: 14, padt: 0, padb: 10, openH: 552 },
   md: { path: '', content: '' },
   nodes: [],
   sections: [],
@@ -191,6 +191,9 @@ function layout() {
   els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
   els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
   document.documentElement.style.setProperty('--zoom', String(z));
+  // 展开态的逻辑高度：面板按这个高度排版一次，之后窗口长高只是把
+  // 已经画好的画面往下揭开，避免每帧重排 + 背景渐变被重新拉伸（就是那道「格栅」）
+  if (g.openH) document.documentElement.style.setProperty('--open-h', `${g.openH}px`);
 }
 
 /* ---------------- 渲染 ---------------- */
@@ -888,7 +891,8 @@ function applyModeEvent(payload) {
     zoom: payload.zoom || 1,
     padx: payload.padx || 0,
     padt: payload.padt || 0,
-    padb: payload.padb || 0
+    padb: payload.padb || 0,
+    openH: payload.openH || 0
   };
   layout();
   const changed = state.mode !== payload.mode;
@@ -1706,7 +1710,7 @@ async function init() {
   }, { passive: true });
   api.onWillCollapse(() => {
     els.card.classList.add('is-closing');
-    setTimeout(() => els.card.classList.remove('is-closing'), 260);
+    setTimeout(() => els.card.classList.remove('is-closing'), 340);
   });
   // 刚淡出又移回来了：撤销收起
   api.onCancelCollapse(() => els.card.classList.remove('is-closing'));
