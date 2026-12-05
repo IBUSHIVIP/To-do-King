@@ -23,6 +23,14 @@
         <b id="dockCount">0/0</b>
         <i id="dockNext">暂无待办</i>
       </span>
+      <!-- 切到音乐分类后，胶囊里改显示当前曲目 -->
+      <span class="dock__now" id="dockNow">
+        <span class="dock__art">
+          <img id="dockArtImg" alt="" hidden>
+          <i id="dockArtPh">♪</i>
+        </span>
+        <i class="dock__nowtitle" id="dockNowTitle">未在播放</i>
+      </span>
       <span class="dock__eq" id="dockEq" hidden><i></i><i></i><i></i></span>
       <span class="dock__chev">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
@@ -108,7 +116,10 @@
         </div>
         <h2 class="music__title" id="musicTitle">未在播放</h2>
         <p class="music__sub" id="musicSub">在任意播放器里放首歌试试</p>
-        <div class="music__prog"><i id="musicFill"></i></div>
+        <div class="music__prog" id="musicProg" title="点击跳转">
+          <i id="musicFill"></i>
+          <b class="music__knob" id="musicKnob"></b>
+        </div>
         <div class="music__time">
           <span id="musicPos">0:00</span>
           <span id="musicDur">0:00</span>
@@ -133,7 +144,10 @@
             </svg>
           </button>
         </div>
-        <p class="music__src" id="musicSrc">Windows 媒体会话</p>
+        <div class="music__foot">
+          <p class="music__src" id="musicSrc">Windows 媒体会话</p>
+          <button class="linkbtn" id="musicRefresh" type="button" title="重新扫描系统媒体会话">刷新</button>
+        </div>
       </section>
 
       <div class="composer" id="composer" hidden>

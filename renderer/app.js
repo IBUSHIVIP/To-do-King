@@ -37,6 +37,13 @@ const els = {
   viewMusic: $('viewMusic'),
   tabDot: $('tabDot'),
   dockEq: $('dockEq'),
+  dockNow: $('dockNow'),
+  dockArtImg: $('dockArtImg'),
+  dockArtPh: $('dockArtPh'),
+  dockNowTitle: $('dockNowTitle'),
+  musicProg: $('musicProg'),
+  musicKnob: $('musicKnob'),
+  musicRefresh: $('musicRefresh'),
   musicArt: $('musicArt'),
   musicImg: $('musicImg'),
   musicGlyph: $('musicGlyph'),
@@ -82,7 +89,8 @@ const state = {
   composerOpen: false,
   hover: false,
   pointerY: null,
-  scrollRaf: 0
+  scrollRaf: 0,
+  modeSeq: 0,
 };
 
 /* ---------------- 工具 ---------------- */
@@ -217,9 +225,12 @@ function render() {
     : total ? '全部完成' : '暂无待办';
 
   els.fileName.textContent = basename(state.md.path);
-  els.dock.title = nextTask
-    ? `下一项：${stripTags(nextTask.html)} · 鼠标移入展开`
-    : '鼠标移入展开待办';
+  state.dockTodo = {
+    next: nextTask ? stripTags(nextTask.html) : '',
+    total,
+    done
+  };
+  refreshDockTitle();
 
   const keepTop = els.scroller.scrollTop;
   els.list.innerHTML = buildList(parsed.nodes, firstGroup ? firstGroup.line : null);
@@ -270,8 +281,47 @@ function paintProgress() {
   if (dur > 0) pos = Math.min(pos, dur);
   const pct = dur > 0 ? Math.min(1, pos / dur) : 0;
   els.musicFill.style.width = `${(pct * 100).toFixed(2)}%`;
+  els.musicKnob.style.left = `${(pct * 100).toFixed(2)}%`;
   els.musicPos.textContent = fmtTime(pos);
   els.musicDur.textContent = dur > 0 ? fmtTime(dur) : '0:00';
+  // 胶囊底部的细线在音乐分类下画播放进度
+  if (state.tab === 'music') els.dockBar.style.width = `${Math.round(pct * 100)}%`;
+}
+
+/* 胶囊顶部的悬停提示：跟着当前分类走 */
+function refreshDockTitle() {
+  const n = state.now || {};
+  if (state.tab === 'music') {
+    const has = !!n.ok && !!(n.title || n.artist);
+    const playing = n.status === 'Playing';
+    els.dock.title = has
+      ? `${playing ? '正在播放' : '已暂停'}：${n.title}${n.artist ? ' · ' + n.artist : ''} · 鼠标移入展开`
+      : '没有检测到播放中的媒体 · 鼠标移入展开';
+    return;
+  }
+  const d = state.dockTodo || {};
+  els.dock.title = d.next
+    ? `下一项：${d.next} · 鼠标移入展开`
+    : '鼠标移入展开待办';
+}
+
+/* 吸附态切到音乐分类时，用曲目替换待办信息 */
+function renderDockMusic() {
+  const n = state.now || {};
+  const playing = n.status === 'Playing';
+  const has = !!n.ok && !!(n.title || n.artist);
+  els.dockEq.hidden = !playing;
+  els.dockNowTitle.textContent = has ? (n.title || n.artist) : (n.ok ? '未在播放' : '未检测到媒体');
+  if (n.art) {
+    if (els.dockArtImg.getAttribute('src') !== n.art) els.dockArtImg.src = n.art;
+    els.dockArtImg.hidden = false;
+    els.dockArtImg.parentElement.classList.add('has-art');
+  } else {
+    els.dockArtImg.hidden = true;
+    els.dockArtImg.removeAttribute('src');
+    els.dockArtImg.parentElement.classList.remove('has-art');
+  }
+  refreshDockTitle();
 }
 
 function renderMusic() {
@@ -285,8 +335,16 @@ function renderMusic() {
   els.musicTitle.textContent = has ? (n.title || '未知曲目') : (ok ? '未在播放' : '没有媒体会话');
   els.musicSub.textContent = has
     ? (artist || `${statusText}${n.app ? ' · ' + n.app : ''}`)
-    : (ok ? '在任意播放器里放首歌试试' : '先在播放器里播放，或稍等媒体服务就绪');
-  els.musicSrc.textContent = has && n.app ? `来自 ${n.app} · ${statusText}` : 'Windows 媒体会话';
+    : (ok ? '在任意播放器里放首歌试试' : '点下面的刷新重新扫描系统会话');
+
+  if (has && n.app) {
+    els.musicSrc.textContent = `来自 ${n.app} · ${statusText}`;
+  } else if (ok && Number(n.count) > 0) {
+    els.musicSrc.textContent = `检测到 ${n.count} 个会话，都没在播放`;
+  } else {
+    els.musicSrc.textContent = 'Windows 媒体会话';
+  }
+  els.musicSrc.title = n.list ? `会话：${n.list}` : '';
 
   if (n.art) {
     if (els.musicImg.getAttribute('src') !== n.art) els.musicImg.src = n.art;
@@ -302,9 +360,9 @@ function renderMusic() {
   els.musicPlayBtn.querySelector('.ico-play').hidden = playing;
   els.musicPlayBtn.querySelector('.ico-pause').hidden = !playing;
 
-  els.tabDot.hidden = !has;
-  els.dockEq.hidden = !playing;
+  els.tabDot.hidden = !playing;
 
+  renderDockMusic();
   paintProgress();
 }
 
@@ -497,6 +555,12 @@ function setMode(mode) {
 
 function applyModeEvent(payload) {
   if (!payload || !payload.mode) return;
+  // 主进程会用递增的 seq 标记每次形态切换；晚到的旧事件直接丢掉，
+  // 否则「刚收起又被展开」时会把胶囊样式套在大窗口上（巨型椭圆）
+  const seq = Number(payload.seq) || 0;
+  if (seq && seq < state.modeSeq) return;
+  if (seq) state.modeSeq = seq;
+
   state.geometry = {
     zoom: payload.zoom || 1,
     padx: payload.padx || 0,
@@ -504,17 +568,18 @@ function applyModeEvent(payload) {
     padb: payload.padb || 0
   };
   layout();
+  const changed = state.mode !== payload.mode;
   state.mode = payload.mode;
   els.card.dataset.state = payload.mode;
+  els.card.classList.remove('is-closing');
   if (payload.mode === 'open') {
-    flash('is-opening', 400);
+    if (changed) flash('is-opening', 400);
     // 每次展开都从头看
     requestAnimationFrame(() => {
       els.scroller.scrollTop = 0;
       updateFade();
     });
-  } else {
-    els.card.classList.remove('is-closing');
+  } else if (changed) {
     flash('is-docking', 240);
   }
 }
@@ -526,14 +591,12 @@ els.card.addEventListener('pointerenter', () => {
   els.card.classList.add('is-hover');
   api.hover('enter');
   startEdgeScroll();
-  if (state.mode === 'dock' && state.settings.dock) setMode('open');
 });
 
 els.card.addEventListener('pointerleave', () => {
   state.hover = false;
   state.pointerY = null;
   els.card.classList.remove('is-hover');
-  api.hover('leave');
   stopEdgeScroll();
 });
 
@@ -622,16 +685,79 @@ els.tabs.addEventListener('click', (e) => {
 });
 
 /* 播放控制 */
-els.viewMusic.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-now]');
-  if (!btn) return;
-  const act = btn.dataset.now;
-  api.controlNow(act);
-  if (act === 'toggle' && state.now && state.now.ok) {
-    state.now.status = state.now.status === 'Playing' ? 'Paused' : 'Playing';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function syncNow() {
+  const fresh = await api.getNow();
+  if (fresh) {
+    state.now = fresh;
     state.nowAt = Date.now();
     renderMusic();
     renderHeader();
+  }
+}
+
+async function doNow(action, position) {
+  const n = state.now || {};
+  const aumid = n.aumid || '';
+  // 先给个即时反馈，别等 PowerShell 起来了才有反应
+  if (action === 'toggle' && n.ok) {
+    n.status = n.status === 'Playing' ? 'Paused' : 'Playing';
+    state.nowAt = Date.now();
+    renderMusic();
+    renderHeader();
+  }
+  const res = await api.controlNow(action, aumid, position);
+  if (res === 'none') toast('没有找到可控制的媒体会话');
+  else if (res === 'unsupported') toast('这个播放器不支持该操作');
+  else if (res === 'fail') toast('播放器拒绝了这次操作');
+  else if (res === 'error') toast('控制失败，稍后再试');
+  // 等一次轮询再取真实状态，避免界面和实际状态对不上
+  await sleep(res === 'ok' ? 260 : 60);
+  await syncNow();
+}
+
+els.viewMusic.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-now]');
+  if (!btn) return;
+  const act = btn.dataset.now;
+  btn.disabled = true;
+  try {
+    await doNow(act);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* 进度条点击跳转 */
+els.musicProg.addEventListener('click', (e) => {
+  const n = state.now || {};
+  const dur = Number(n.dur) || 0;
+  if (!n.ok || dur <= 0) return;
+  const r = els.musicProg.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width)));
+  const target = ratio * dur;
+  els.musicFill.style.width = `${(ratio * 100).toFixed(2)}%`;
+  els.musicKnob.style.left = `${(ratio * 100).toFixed(2)}%`;
+  els.musicPos.textContent = fmtTime(target);
+  els.musicProg.classList.add('is-seek');
+  doNow('seek', target).finally(() => els.musicProg.classList.remove('is-seek'));
+});
+
+/* 手动重新扫描媒体会话 */
+els.musicRefresh.addEventListener('click', async () => {
+  els.musicRefresh.disabled = true;
+  toast('正在重新扫描媒体会话…');
+  try {
+    await api.refreshNow();
+    await sleep(1200);
+    await syncNow();
+    const n = state.now || {};
+    if (n.ok) toast(`已连接：${n.app || '媒体会话'}`);
+    else if (Number(n.count) > 0) toast(`找到 ${n.count} 个会话，但都没在播放`);
+    else toast('没有找到任何媒体会话');
+  } finally {
+    els.musicRefresh.disabled = false;
   }
 });
 
@@ -1087,6 +1213,8 @@ async function init() {
     els.card.classList.add('is-closing');
     setTimeout(() => els.card.classList.remove('is-closing'), 260);
   });
+  // 刚淡出又移回来了：撤销收起
+  api.onCancelCollapse(() => els.card.classList.remove('is-closing'));
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {

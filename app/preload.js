@@ -27,7 +27,9 @@ contextBridge.exposeInMainWorld('todoApi', {
 
   /* 正在播放 */
   getNow: () => ipcRenderer.invoke('now:get'),
-  controlNow: (action) => ipcRenderer.send('now:control', action),
+  controlNow: (action, aumid, position) =>
+    ipcRenderer.invoke('now:control', action, aumid || '', position || 0),
+  refreshNow: () => ipcRenderer.invoke('now:refresh'),
 
   quit: () => ipcRenderer.send('app:quit'),
   hide: () => ipcRenderer.send('win:hide'),
@@ -39,5 +41,6 @@ contextBridge.exposeInMainWorld('todoApi', {
   onTheme: (cb) => ipcRenderer.on('ui:theme', (_e, data) => cb(data)),
   onMode: (cb) => ipcRenderer.on('ui:mode', (_e, data) => cb(data)),
   onWillCollapse: (cb) => ipcRenderer.on('ui:will-collapse', () => cb()),
+  onCancelCollapse: (cb) => ipcRenderer.on('ui:cancel-collapse', () => cb()),
   onOpenSettings: (cb) => ipcRenderer.on('ui:open-settings', () => cb())
 });

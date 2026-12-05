@@ -1,9 +1,16 @@
 ﻿# ============================================================
-#  now-control.ps1 —— 控制当前媒体会话
-#  用法: powershell -File now-control.ps1 -Action toggle|play|pause|next|prev|probe
-#  输出: 一行结果（ok / none / fail）
+#  now-control.ps1 —— 控制媒体会话
+#  用法: powershell -File now-control.ps1 -Action toggle|play|pause|next|prev|seek
+#        [-App <SourceAppUserModelId>] [-Position <秒>]
+#  输出: 一行结果 ok / fail / none / unsupported / error:xxx
+#
+#  指定 -App 时精确控制那一个会话；否则退回“正在播放的 / 第一个”
 # ============================================================
-param([string]$Action = 'toggle')
+param(
+  [string]$Action = 'toggle',
+  [string]$App = '',
+  [double]$Position = 0
+)
 
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -25,12 +32,21 @@ function Await($op, $type) {
 
 try {
   $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  if (-not $mgr) { Write-Output 'none'; exit 0 }
+
   $sessions = $mgr.GetSessions()
   if (-not $sessions -or $sessions.Count -eq 0) { Write-Output 'none'; exit 0 }
 
   $pick = $null
-  foreach ($s in $sessions) {
-    if ($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { $pick = $s; break }
+  if ($App) {
+    foreach ($s in $sessions) {
+      if ([string]$s.SourceAppUserModelId -eq $App) { $pick = $s; break }
+    }
+  }
+  if (-not $pick) {
+    foreach ($s in $sessions) {
+      if ([string]$s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { $pick = $s; break }
+    }
   }
   if (-not $pick) { $pick = $sessions[0] }
 
@@ -43,7 +59,11 @@ try {
     'pause'  { $result = Await ($pick.TryPauseAsync()) ([bool]) }
     'next'   { $result = Await ($pick.TrySkipNextAsync()) ([bool]) }
     'prev'   { $result = Await ($pick.TrySkipPreviousAsync()) ([bool]) }
-    default  { Write-Output 'unknown'; exit 0 }
+    'seek'   {
+      $ticks = [long]([math]::Max(0, $Position) * 10000000)
+      $result = Await ($pick.TryChangePlaybackPositionAsync($ticks)) ([bool])
+    }
+    default  { Write-Output 'unsupported'; exit 0 }
   }
   if ($result) { Write-Output 'ok' } else { Write-Output 'fail' }
 } catch {

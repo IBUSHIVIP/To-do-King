@@ -32,10 +32,12 @@ const SETTINGS_PATH = path.join(CONFIG_DIR, 'settings.json');
 const THEME_PATH = path.join(CONFIG_DIR, 'theme.json');
 const DEFAULT_MD = path.join(DATA_DIR, 'todos.md');
 
-/* 卡片本体尺寸（逻辑像素）与窗口留白（阴影用） */
+/* 卡片本体尺寸（逻辑像素）与窗口留白（阴影用）
+   dock / open 宽度必须一致：形变时只往下长，才像灵动岛 */
+const CARD_W = 400;
 const CARD = {
-  dock: { w: 272, h: 40 },
-  open: { w: 400, h: 540 }
+  dock: { w: CARD_W, h: 40 },
+  open: { w: CARD_W, h: 540 }
 };
 const PADX = 14;
 const PADB_DOCK = 10;
@@ -89,8 +91,15 @@ const state = {
   watchedTheme: null,
   saveTimer: null,
   leaveTimer: null,
-  leaveGuard: 0,
+  hoverInAt: 0,          // 光标在胶囊里的起始时间（防“路过就弹开”）
+  outSince: 0,           // 光标离开窗口的起始时间
+  hoverEntered: false,   // 这一次展开过程中光标进来过，才允许自动收起
   morphTimer: null,
+  modeTimer: null,       // 「收起后延迟下发 ui:mode」的定时器，必须可取消
+  collapseTimer: null,   // 淡出后真正收起的定时器
+  animating: false,
+  seq: 0,
+  lastSentSeq: 0,
   internalMove: false
 };
 
@@ -228,7 +237,8 @@ function num(v, fallback, min, max) {
 function metrics(mode) {
   const wa = screen.getPrimaryDisplay().workArea;
   const isOpen = mode === 'open';
-  const k = isOpen ? num(state.settings.scale, 1, 0.8, 1.5) : 1;
+  // 缩放对两种形态都生效，否则调过缩放后展开时宽度也会跟着变
+  const k = num(state.settings.scale, 1, 0.8, 1.5);
   const card = isOpen ? CARD.open : CARD.dock;
   const cw = Math.round(card.w * k);
   const ch = Math.round(card.h * k);
@@ -249,7 +259,8 @@ function metrics(mode) {
   };
 }
 
-/* 灵动岛式形变：窗口从椭圆胶囊平滑长成面板（带一点回弹） */
+/* 灵动岛式形变：窗口从椭圆胶囊平滑长成面板（带一点回弹）
+   宽度两个状态一致，所以实际上只有高度在变 */
 function morphTo(mode, animate) {
   const target = metrics(mode).bounds;
   const from = win.getBounds();
@@ -257,6 +268,7 @@ function morphTo(mode, animate) {
 
   if (!animate) {
     win.setBounds(target);
+    state.animating = false;
     return;
   }
 
@@ -271,8 +283,12 @@ function morphTo(mode, animate) {
       }
     : (t) => 1 - Math.pow(1 - t, 4);
 
+  state.animating = true;
   const step = () => {
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed()) {
+      state.animating = false;
+      return;
+    }
     const p = Math.min(1, (Date.now() - start) / dur);
     const e = ease(p);
     win.setBounds({
@@ -283,6 +299,9 @@ function morphTo(mode, animate) {
     });
     if (p < 1) {
       state.morphTimer = setTimeout(step, 10);
+    } else {
+      state.animating = false;
+      win.setBounds(target);
     }
   };
   step();
@@ -291,21 +310,39 @@ function morphTo(mode, animate) {
 function applyMode(mode, opts) {
   const options = opts || {};
   const animate = options.animate !== false;
+  if (!win || win.isDestroyed()) {
+    state.mode = mode;
+    return;
+  }
   state.mode = mode;
-  if (!win || win.isDestroyed()) return;
+  if (mode === 'dock') state.hoverEntered = false;
   const m = metrics(mode);
+  const seq = (state.seq += 1);
   const payload = {
     mode,
     zoom: m.zoom,
     padx: m.padx,
     padt: m.padt,
     padb: m.padb,
-    animate
+    animate,
+    seq
   };
+  // 任何一次形态切换都要作废上一次还没发出去的 ui:mode，
+  // 否则「刚收起就又被悬停展开」时，晚到的 dock 事件会让
+  // 大尺寸窗口套上胶囊圆角 —— 就是那个巨大的椭圆
+  clearTimeout(state.modeTimer);
+  state.modeTimer = null;
+
   // 收起时等形变快结束再换内容，避免小胶囊里塞着大面板的排版
   if (mode === 'dock' && animate) {
-    setTimeout(() => send('ui:mode', payload), 200);
+    state.modeTimer = setTimeout(() => {
+      state.modeTimer = null;
+      if (state.mode !== 'dock' || seq !== state.seq) return;
+      state.lastSentSeq = seq;
+      send('ui:mode', payload);
+    }, 190);
   } else {
+    state.lastSentSeq = seq;
     send('ui:mode', payload);
   }
   morphTo(mode, animate);
@@ -315,37 +352,79 @@ function applyMode(mode, opts) {
 function cancelCollapse() {
   clearTimeout(state.leaveTimer);
   state.leaveTimer = null;
-  state.leaveGuard = 0;
-}
-
-function scheduleCollapse() {
-  if (!state.settings.dock || state.busy) return;
-  cancelCollapse();
-  // 只需极短的防抖，鼠标真的离开就立刻收
-  state.leaveTimer = setTimeout(tickCollapse, 60);
+  clearTimeout(state.collapseTimer);
+  state.collapseTimer = null;
+  state.outSince = 0;
+  state.hoverInAt = 0;
+  send('ui:cancel-collapse');
 }
 
 function hit(pt, b) {
   return pt.x >= b.x - 2 && pt.x <= b.x + b.width + 2 && pt.y >= b.y - 2 && pt.y <= b.y + b.height + 2;
 }
 
-function tickCollapse() {
-  state.leaveTimer = null;
+/* 先让内容淡出，再收缩成椭圆 */
+function collapseNow() {
   if (state.mode !== 'open' || !state.settings.dock || state.busy) return;
-  const pt = screen.getCursorScreenPoint();
-  // 光标还停在窗口里（或将来收缩成的椭圆范围内）就再等等
-  const inside = hit(pt, win.getBounds()) || hit(pt, metrics('dock').bounds);
-  if (inside && state.leaveGuard < 12) {
-    state.leaveGuard += 1;
-    state.leaveTimer = setTimeout(tickCollapse, 180);
-    return;
-  }
-  state.leaveGuard = 0;
-  // 先让内容淡出，再收缩成椭圆
+  clearTimeout(state.collapseTimer);
   send('ui:will-collapse');
-  setTimeout(() => {
+  state.collapseTimer = setTimeout(() => {
+    state.collapseTimer = null;
     if (state.mode === 'open' && state.settings.dock && !state.busy) applyMode('dock', { animate: true });
   }, 110);
+}
+
+/* ---------------- 展开 / 收起：以光标位置为准 ----------------
+   透明置顶窗口在形变过程中 pointerenter / pointerleave 会乱跳
+   （窗口每 10ms 改一次尺寸，Chromium 的命中测试会漏事件），
+   所以形态不再由 DOM 事件决定，改成主进程每 100ms 看一次真实光标。 */
+function startHoverWatch() {
+  setInterval(() => {
+    if (!win || win.isDestroyed() || state.isQuitting) return;
+    const pt = screen.getCursorScreenPoint();
+    const inside = hit(pt, win.getBounds());
+
+    if (state.animating) {
+      if (inside && state.mode === 'open') state.hoverEntered = true;
+      return;
+    }
+
+    if (state.mode === 'dock') {
+      state.outSince = 0;
+      if (!state.settings.dock || !inside) {
+        state.hoverInAt = 0;
+        return;
+      }
+      if (!state.hoverInAt) state.hoverInAt = Date.now();
+      // 悬停 80ms 再展开，鼠标只是路过时不会弹开
+      if (Date.now() - state.hoverInAt >= 80) {
+        state.hoverInAt = 0;
+        state.hoverEntered = true;
+        applyMode('open');
+      }
+      return;
+    }
+
+    // open
+    state.hoverInAt = 0;
+    if (!state.settings.dock || state.busy) {
+      state.outSince = 0;
+      return;
+    }
+    if (inside) {
+      state.hoverEntered = true;
+      state.outSince = 0;
+      if (state.collapseTimer) cancelCollapse();
+      return;
+    }
+    // 从托盘/设置里打开、鼠标从没进来过的，不自动收
+    if (!state.hoverEntered) return;
+    if (!state.outSince) state.outSince = Date.now();
+    if (Date.now() - state.outSince >= 100) {
+      state.outSince = 0;
+      collapseNow();
+    }
+  }, 100);
 }
 
 function createWindow() {
@@ -392,7 +471,8 @@ function createWindow() {
       padx: m.padx,
       padt: m.padt,
       padb: m.padb,
-      animate: false
+      animate: false,
+      seq: state.seq
     }), 60);
   });
 
@@ -402,6 +482,21 @@ function createWindow() {
 
   win.webContents.on('render-process-gone', (_e, d) => {
     console.error('[renderer gone]', d);
+    if (state.isQuitting || !win || win.isDestroyed()) return;
+    // 渲染进程挂了就自动拉回来，别留一个空窗口
+    setTimeout(() => {
+      if (!state.isQuitting && win && !win.isDestroyed()) {
+        try {
+          win.reload();
+        } catch (err) {
+          console.error('[renderer reload failed]', err);
+        }
+      }
+    }, 800);
+  });
+
+  win.webContents.on('unresponsive', () => {
+    console.error('[renderer unresponsive]');
   });
 }
 
@@ -414,6 +509,30 @@ function startNowPlaying() {
     onUpdate: (data) => send('ui:now', data)
   });
   nowPlaying.start();
+}
+
+/* 兜底：窗口尺寸被外力改乱（DPI 切换、休眠唤醒、动画被打断）时，
+   静默对齐回当前形态，避免出现“胶囊被拉成大椭圆”这种残留 */
+function startHealWatch() {
+  setInterval(() => {
+    if (!win || win.isDestroyed() || state.animating) return;
+    const want = metrics(state.mode).bounds;
+    const cur = win.getBounds();
+    const off =
+      Math.abs(cur.width - want.width) > 1 || Math.abs(cur.height - want.height) > 1 ||
+      Math.abs(cur.x - want.x) > 1 || Math.abs(cur.y - want.y) > 1;
+    if (!off) return;
+    win.setBounds(want);
+    send('ui:mode', {
+      mode: state.mode,
+      zoom: metrics(state.mode).zoom,
+      padx: PADX,
+      padt: 0,
+      padb: state.mode === 'open' ? PADB_OPEN : PADB_DOCK,
+      animate: false,
+      seq: state.seq
+    });
+  }, 1200);
 }
 
 /* ---------------- 托盘 ---------------- */
@@ -557,6 +676,7 @@ function registerIpc() {
     }
     persist();
     if (state.settings.scale !== prevScale || state.settings.dock !== prevDock) {
+      if (state.settings.dock) state.hoverEntered = true; // 重新开启吸附后，鼠标移开要能收
       applyMode(state.settings.dock ? state.mode : 'open');
     }
     return state.settings;
@@ -594,12 +714,7 @@ function registerIpc() {
   });
 
   ipcMain.on('win:hover', (_e, kind) => {
-    if (kind === 'enter') {
-      cancelCollapse();
-      if (state.settings.dock && state.mode === 'dock') applyMode('open');
-    } else if (kind === 'leave') {
-      scheduleCollapse();
-    }
+    if (kind === 'enter') cancelCollapse();
   });
 
   ipcMain.on('win:busy', (_e, busy) => {
@@ -655,8 +770,15 @@ function registerIpc() {
 
   ipcMain.handle('now:get', () => (nowPlaying ? nowPlaying.get() : null));
 
-  ipcMain.on('now:control', (_e, action) => {
-    if (nowPlaying) nowPlaying.control(String(action));
+  ipcMain.handle('now:refresh', async () => {
+    if (!nowPlaying) return null;
+    await nowPlaying.reconnect();
+    return nowPlaying.get();
+  });
+
+  ipcMain.handle('now:control', async (_e, action, aumid, position) => {
+    if (!nowPlaying) return 'none';
+    return nowPlaying.control(String(action), { aumid: aumid || '', position: Number(position) || 0 });
   });
 
   ipcMain.on('win:hide', () => {
@@ -685,6 +807,8 @@ if (!gotLock) {
     createWindow();
     createTray();
     startNowPlaying();
+    startHealWatch();
+    startHoverWatch();
 
     nativeTheme.on('updated', () => {
       pushTheme();

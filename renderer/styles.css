@@ -130,9 +130,10 @@ html, body {
   display: none;
   position: relative;
   align-items: center;
+  justify-content: center;
   gap: 9px;
   height: 100%;
-  padding: 0 14px 0 13px;
+  padding: 0 16px;
 }
 .card[data-state="dock"] .dock { display: flex; }
 .card[data-state="dock"] .page { display: none; }
@@ -143,7 +144,7 @@ html, body {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 .dock__txt b {
@@ -174,7 +175,64 @@ html, body {
 }
 .card[data-state="dock"]:hover .dock__chev { color: var(--text-dim); transform: translateY(1px); }
 
-.dock__bar { display: none; }
+.dock__bar {
+  position: absolute;
+  left: 30px;
+  right: 30px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(var(--line-rgb), .07);
+  pointer-events: none;
+}
+.dock__bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  opacity: .7;
+  transition: width .5s cubic-bezier(.2, .8, .2, 1);
+}
+
+/* 胶囊里的「正在播放」形态：切到音乐分类后替换掉待办信息 */
+.dock__now {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.card[data-tab="music"] .dock__ring,
+.card[data-tab="music"] .dock__txt { display: none; }
+.card[data-tab="music"] .dock__now { display: flex; }
+
+.dock__art {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(var(--line-rgb), .09);
+}
+.dock__art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dock__art img[hidden] { display: none; }
+.dock__art i { font-style: normal; font-size: 11px; color: var(--text-dim); }
+.dock__art.has-art i { display: none; }
+
+.dock__nowtitle {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.card[data-tab="music"] .dock__eq { margin-left: 2px; }
 
 /* 胶囊里的“正在播放”跳动小条 */
 .dock__eq {
@@ -430,7 +488,16 @@ html, body {
   margin-top: 18px;
   border-radius: 3px;
   background: rgba(var(--line-rgb), .12);
-  overflow: hidden;
+  cursor: pointer;
+}
+/* 细条本身太窄，往外扩 6px 的可点区域 */
+.music__prog::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  bottom: -6px;
 }
 .music__prog i {
   display: block;
@@ -440,6 +507,22 @@ html, body {
   background: linear-gradient(90deg, rgba(var(--accent-rgb), .6), var(--accent));
   box-shadow: 0 0 10px rgba(var(--accent-rgb), .7);
 }
+.music__knob {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), .8);
+  transform: translateY(-50%) scale(0);
+  transition: transform .16s ease;
+  pointer-events: none;
+}
+.music__prog:hover .music__knob { transform: translateY(-50%) scale(1); }
+.music__prog.is-seek .music__knob { transform: translateY(-50%) scale(1.15); }
 .music__time {
   flex: 0 0 auto;
   display: flex;
@@ -482,16 +565,40 @@ html, body {
 }
 .cbtn--play:hover { background: var(--accent); filter: brightness(1.1); }
 
-.music__src {
+.music__foot {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   margin-top: 16px;
+  max-width: 100%;
+  min-width: 0;
+}
+.music__src {
+  flex: 0 1 auto;
+  margin-top: 0;
   font-size: 10px;
   color: var(--text-faint);
-  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
+.linkbtn {
+  flex: 0 0 auto;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 10px;
+  color: color-mix(in srgb, var(--accent) 82%, var(--text));
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .16s;
+}
+.linkbtn:hover { background: rgba(var(--accent-rgb), .15); }
+.linkbtn:active { transform: scale(.96); }
 
 /* ---------------- 图标按钮 ---------------- */
 
