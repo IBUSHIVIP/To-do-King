@@ -151,6 +151,9 @@ function applyTheme(t) {
   root.style.setProperty('--accent', t.accent);
   root.style.setProperty('--accent-rgb', rgbTriplet(t.accent));
   root.style.setProperty('--sheen-a', dark ? '.10' : '.9');
+  // 镜面边缘的亮度 + 玻璃光泽强度：深色玻璃白边收着点，浅色玻璃靠边缘撑轮廓
+  root.style.setProperty('--rim-a', dark ? '.58' : '.95');
+  root.style.setProperty('--glow-a', dark ? '.10' : '.15');
   root.style.setProperty('--shadow', dark
     ? '0 10px 26px -18px rgba(0,0,0,.62)'
     : '0 10px 26px -20px rgba(15,23,42,.26)');
@@ -1255,6 +1258,8 @@ let fontsCache = null;
 function setRow(title, control, valueEl) {
   const row = document.createElement('div');
   row.className = 'set';
+  // 滑块要占满右侧那一列，不然短短一截不好拖
+  if (control.querySelector && control.querySelector('input[type="range"]')) row.classList.add('set--fill');
   const label = document.createElement('span');
   label.className = 'set__label';
   label.textContent = title;
@@ -1360,7 +1365,7 @@ function buildPanel() {
 
   const t = state.theme || { mode: 'auto', accent: '#4c6fff', scheme: 'dark' };
   const modeRow = document.createElement('div');
-  modeRow.className = 'set set--stack';
+  modeRow.className = 'set';
   const modeLabel = document.createElement('span');
   modeLabel.className = 'set__label';
   modeLabel.textContent = '主题';
@@ -1419,10 +1424,11 @@ function buildPanel() {
 
   // 主题文件
   const fileRow = document.createElement('div');
-  fileRow.className = 'set set--stack';
+  fileRow.className = 'set set--wide';
   const fileLabel = document.createElement('span');
   fileLabel.className = 'set__label';
-  fileLabel.textContent = '颜色配置文件 config/theme.json';
+  fileLabel.textContent = '配色文件';
+  fileLabel.title = 'config/theme.json';
   const fileBtns = document.createElement('div');
   fileBtns.className = 'pathrow';
 
@@ -1525,7 +1531,7 @@ function buildPanel() {
 
   selWrap.append(sel, custom);
   const fontRow = document.createElement('div');
-  fontRow.className = 'set set--stack';
+  fontRow.className = 'set set--wide';
   const fl = document.createElement('span');
   fl.className = 'set__label';
   fl.textContent = '字体';
@@ -1572,7 +1578,9 @@ function buildPanel() {
 
   /* ------- 外观 ------- */
   body.append(sectionTitle('外观', 'look'));
-  body.append(setRow('背景浓度', makeSlider('surface', 0.55, 1, 0.02, '', 2)));
+  const surfRow = setRow('玻璃浓度', makeSlider('surface', 0.55, 1, 0.02, '', 2));
+  surfRow.title = '1 = 完全不透；越往下越通透，但桌面文字也会透进面板';
+  body.append(surfRow);
   body.append(setRow('卡片圆角', makeSlider('radius', 12, 40, 1, 'px', 0)));
   body.append(setRow('整体缩放', makeSlider('scale', 0.8, 1.5, 0.05, '', 2)));
 
@@ -1589,7 +1597,7 @@ function buildPanel() {
   /* ------- 数据源 ------- */
   body.append(sectionTitle('数据源', 'source'));
   const pathRow = document.createElement('div');
-  pathRow.className = 'set set--stack';
+  pathRow.className = 'set set--wide';
   const pl = document.createElement('span');
   pl.className = 'set__label';
   pl.textContent = '待办文件';
@@ -1654,6 +1662,12 @@ function makeAutoStartSwitch() {
 
 async function init() {
   const data = await api.init();
+  const verEl = document.getElementById('panelVer');
+  if (verEl) {
+    api.version().then((v) => {
+      verEl.textContent = 'v' + v;
+    }).catch(() => {});
+  }
   state.md = data.md;
   state.autoStart = !!data.autoStart;
   applyTheme(data.theme);

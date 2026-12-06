@@ -54,7 +54,7 @@ const TOP_GAP = 8;   // 卡片顶部离屏幕顶端的距离，做出悬浮椭�
 
 const DEFAULTS = {
   scale: 1,
-  surface: 1,
+  surface: 1,          // 玻璃浓度：越小越透，1 = 完全不透（默认不透，玻璃感由光泽分层提供）
   fontFamily: '',
   fontSize: 14.5,
   titleSize: 23,
@@ -143,7 +143,14 @@ function readSettings() {
   } catch {
     raw = {};
   }
-  return Object.assign({}, DEFAULTS, raw);
+  const merged = Object.assign({}, DEFAULTS, raw);
+  // 液态玻璃的「透」靠的是光泽分层（顶部高光、斜向 sheen、噪点、强调色晕），
+  // 底色保持 1 不透，避免桌面文字透过卡片。想要更通透由用户在设置里下调「玻璃浓度」。
+  if (merged.glassRev !== 2) {
+    if (merged.surface !== 1) merged.surface = DEFAULTS.surface;
+    merged.glassRev = 2;
+  }
+  return merged;
 }
 
 function persist() {
@@ -296,16 +303,52 @@ function cubicBezier(x1, y1, x2, y2) {
 /* 灵动岛式形变：窗口从圆角小条平滑长成面板
    宽度两个状态一致，所以实际上只有高度在变。
 
-   缓动曲线的选择（人眼对「起步那一帧」和「落点」最敏感）：
-   - 起步不能有速度突变：y1 取 0.02，前 10% 的时间只走 2% 的距离，
-     相当于一个极短的蓄力，观感上是「推了一下才开始动」而不是「突然跳开」；
-   - 中段加速，40% 时间左右走完一半多一点；
-   - 后 60% 的时间只走剩下的部分，长尾减速，落点前几乎静止，
-     贴着目标高度停住 —— 这一段落是「舒服」的关键，太快会显得硬，太慢会显得卡。 */
-const MORPH = {
-  open: { dur: 440, step: 12, ease: cubicBezier(0.33, 0.02, 0.16, 1) },
-  dock: { dur: 300, step: 12, ease: cubicBezier(0.44, 0.02, 0.2, 1) }
+   现在是「弹簧」而不是定时长的贝塞尔曲线。依据：
+   - Apple WWDC23《Animate with springs》：位移手感由 damping ratio + response 描述，
+     系统自己发起的变化（面板展开、收起）用临界阻尼 damping = 1.0，不回弹；
+     回弹只留给「用户甩出去的」那种带惯性的交互（抽屉、卡片投掷）。
+   - iOS HIG 里抽屉/面板这一档的 response 是 0.3～0.4s，卡片展开 0.4s。
+   临界阻尼的解析解是 x(t) = 1 - (1 + ωt)·e^(-ωt)，ω = 2π / response。
+   它的速度曲线是「起步加速度最大、之后单调衰减到 0」，没有贝塞尔曲线
+   中段突然加速、末端撞停那种速度断层——那个断层就是之前「生硬」的来源。 */
+function springCurve(response, zeta) {
+  const w0 = (2 * Math.PI) / response;
+  const z = Math.max(0.2, Math.min(2, zeta));
+  if (Math.abs(z - 1) < 1e-6) {
+    // 临界阻尼：无回弹、settle 最快
+    return (t) => (t <= 0 ? 0 : 1 - (1 + w0 * t) * Math.exp(-w0 * t));
+  }
+  if (z < 1) {
+    const wd = w0 * Math.sqrt(1 - z * z);
+    return (t) => (t <= 0 ? 0 : 1 - Math.exp(-z * w0 * t)
+      * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t)));
+  }
+  const s = w0 * Math.sqrt(z * z - 1);
+  const r1 = -z * w0 + s;
+  const r2 = -z * w0 - s;
+  return (t) => (t <= 0 ? 0 : 1 - (r2 * Math.exp(r1 * t) - r1 * Math.exp(r2 * t)) / (r2 - r1));
+}
+
+/* 每个形态的弹簧参数；dur 由「剩余不到 0.4px」反算出来，
+   只是给 setTimeout 一个停止时间，不是动画时长本身 */
+const SPRING = {
+  open: { response: 0.34, zeta: 1, step: 10, cap: 900 },
+  dock: { response: 0.27, zeta: 1, step: 10, cap: 800 }
 };
+
+const MORPH = {};
+Object.keys(SPRING).forEach((key) => {
+  const p = SPRING[key];
+  const ease = springCurve(p.response, p.zeta);
+  let dur = p.cap;
+  for (let t = 0; t <= 1.6; t += 0.002) {
+    if (1 - ease(t) < 0.0008) {
+      dur = Math.round(t * 1000);
+      break;
+    }
+  }
+  MORPH[key] = { dur, step: p.step, ease, response: p.response };
+});
 // 调试用：TK_SLOW=5 把形变放慢 5 倍，方便逐帧看曲线
 const MORPH_SLOW = Number(process.env.TK_SLOW) || 1;
 
@@ -321,31 +364,32 @@ function morphTo(mode, animate) {
   }
 
   const plan = MORPH[mode] || MORPH.open;
-  const dur = plan.dur * MORPH_SLOW;
+  const durMs = plan.dur * MORPH_SLOW;
   const ease = plan.ease;
 
   state.animating = true;
+  const start = Date.now();
   const step = () => {
     if (!win || win.isDestroyed()) {
       state.animating = false;
       return;
     }
-    const p = Math.min(1, (Date.now() - start) / dur);
-    const e = ease(p);
+    const elapsed = Date.now() - start;
+    // 按真实时间取弹簧值：掉帧只会少画几帧，不会把曲线拉变形
+    const e = Math.min(1, ease(elapsed / 1000 / MORPH_SLOW));
     win.setBounds({
       x: Math.round(from.x + (target.x - from.x) * e),
       y: Math.round(from.y + (target.y - from.y) * e),
       width: Math.max(1, Math.round(from.width + (target.width - from.width) * e)),
       height: Math.max(1, Math.round(from.height + (target.height - from.height) * e))
     });
-    if (p < 1) {
+    if (elapsed < durMs) {
       state.morphTimer = setTimeout(step, plan.step);
     } else {
       state.animating = false;
       win.setBounds(target);
     }
   };
-  const start = Date.now();
   step();
 }
 
@@ -442,8 +486,8 @@ function startHoverWatch() {
         return;
       }
       if (!state.hoverInAt) state.hoverInAt = Date.now();
-      // 悬停 80ms 再展开，鼠标只是路过时不会弹开
-      if (Date.now() - state.hoverInAt >= 80) {
+      // 悬停 60ms 再展开：鼠标只是路过时不弹开，又不会让人等太久
+      if (Date.now() - state.hoverInAt >= 60) {
         state.hoverInAt = 0;
         state.hoverEntered = true;
         applyMode('open');
@@ -470,7 +514,7 @@ function startHoverWatch() {
       state.outSince = 0;
       collapseNow();
     }
-  }, 100);
+  }, 40);
 }
 
 function createWindow() {
@@ -775,6 +819,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:autostart-get', () => getAutoStart());
+  ipcMain.handle('app:version', () => app.getVersion());
 
   ipcMain.handle('app:autostart-set', (_e, on) => {
     const res = setAutoStart(!!on);

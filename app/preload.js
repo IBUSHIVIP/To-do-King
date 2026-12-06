@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('todoApi', {
 
   quit: () => ipcRenderer.send('app:quit'),
   hide: () => ipcRenderer.send('win:hide'),
+  version: () => ipcRenderer.invoke('app:version'),
 
   onNow: (cb) => ipcRenderer.on('ui:now', (_e, data) => cb(data)),
 
