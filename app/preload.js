@@ -45,11 +45,21 @@ contextBridge.exposeInMainWorld('todoApi', {
     ipcRenderer.invoke('now:control', action, aumid || '', position || 0),
   refreshNow: () => ipcRenderer.invoke('now:refresh'),
 
+  /* 剪贴板历史 */
+  getClip: () => ipcRenderer.invoke('clip:list'),
+  copyClip: (id) => ipcRenderer.invoke('clip:copy', id),
+  removeClip: (id) => ipcRenderer.invoke('clip:remove', id),
+  clearClip: () => ipcRenderer.invoke('clip:clear'),
+  setClip: (patch) => ipcRenderer.invoke('clip:set', patch),
+  revealClip: () => ipcRenderer.invoke('clip:reveal'),
+
   quit: () => ipcRenderer.send('app:quit'),
   hide: () => ipcRenderer.send('win:hide'),
   version: () => ipcRenderer.invoke('app:version'),
 
   onNow: (cb) => ipcRenderer.on('ui:now', (_e, data) => cb(data)),
+
+  onClip: (cb) => ipcRenderer.on('ui:clip', (_e, data) => cb(data)),
 
   onMdChanged: (cb) => ipcRenderer.on('md:changed', (_e, data) => cb(data)),
   onSettings: (cb) => ipcRenderer.on('ui:settings', (_e, data) => cb(data)),

@@ -42,6 +42,15 @@ const els = {
   tabs: $('tabs'),
   viewTodo: $('viewTodo'),
   viewMusic: $('viewMusic'),
+  viewClip: $('viewClip'),
+  clipList: $('clipList'),
+  clipScroller: $('clipScroller'),
+  clipEmpty: $('clipEmpty'),
+  clipClear: $('clipClear'),
+  clipNote: $('clipNote'),
+  dockClip: $('dockClip'),
+  dockClipCount: $('dockClipCount'),
+  dockClipTitle: $('dockClipTitle'),
   tabDot: $('tabDot'),
   dockEq: $('dockEq'),
   dockNow: $('dockNow'),
@@ -94,6 +103,7 @@ const state = {
   tab: 'todo',
   now: null,
   nowAt: 0,
+  clip: { items: [], max: 60, enabled: true, count: 0 },
   panelOpen: false,
   composerOpen: false,
   autoStart: false,
@@ -337,6 +347,12 @@ function renderHeader() {
       : `${statusText}${n.app ? ' · ' + n.app : ''}`;
     return;
   }
+  if (state.tab === 'clip') {
+    const count = (state.clip && state.clip.items ? state.clip.items.length : 0);
+    els.hdTitle.textContent = '剪贴板';
+    els.hdSub.textContent = count ? `${count} 条记录 · 点一下复制回剪贴板` : '还没有记录';
+    return;
+  }
   const h = state.head || { title: '待办', sub: '' };
   els.hdTitle.textContent = h.title;
   els.hdSub.textContent = h.sub;
@@ -368,6 +384,13 @@ function paintProgress() {
 /* 胶囊顶部的悬停提示：跟着当前分类走 */
 function refreshDockTitle() {
   const n = state.now || {};
+  if (state.tab === 'clip') {
+    const items = (state.clip && state.clip.items) || [];
+    els.dock.title = items.length
+      ? `剪贴板 ${items.length} 条 · 最近：${clipPreview(items[0].text, 40)} · 鼠标移入展开`
+      : '剪贴板还没有记录 · 鼠标移入展开';
+    return;
+  }
   if (state.tab === 'music') {
     const has = !!n.ok && !!(n.title || n.artist);
     const playing = n.status === 'Playing';
@@ -443,6 +466,58 @@ function renderMusic() {
 
   renderDockMusic();
   paintProgress();
+}
+
+/* ---------------- 剪贴板历史 ---------------- */
+
+function timeAgo(at) {
+  const t = Number(at) || 0;
+  const diff = Date.now() - t;
+  if (diff < 60000) return '刚刚';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`;
+  const d = new Date(t);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return `今天 ${hh}:${mm}`;
+  if (new Date(today.getTime() - 86400000).toDateString() === d.toDateString()) return `昨天 ${hh}:${mm}`;
+  return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`;
+}
+
+/* 一行预览：把换行压成空格，太长由 CSS 截断 */
+function clipPreview(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  const limit = Number(max) || 0;
+  return limit && s.length > limit ? s.slice(0, limit) + '…' : s;
+}
+
+function renderClip() {
+  const c = state.clip || {};
+  const items = Array.isArray(c.items) ? c.items : [];
+  const max = Number(c.max) || 60;
+
+  els.clipNote.textContent = c.enabled === false
+    ? '记录已关闭 · 在设置里重新打开'
+    : `只记录文字 · 最多 ${max} 条`;
+  els.clipClear.disabled = !items.length;
+  els.clipEmpty.hidden = !!items.length;
+  els.clipScroller.style.visibility = items.length ? 'visible' : 'hidden';
+
+  els.clipList.innerHTML = items.map((it) => `
+    <div class="clip" data-id="${escapeAttr(it.id)}" title="${escapeAttr(clipPreview(it.text, 200))}">
+      <span class="clip__txt">${MD.escapeHTML(clipPreview(it.text))}</span>
+      <span class="clip__meta">${timeAgo(it.at)}</span>
+      <button class="clip__del" data-act="delclip" title="从历史里删掉这一条">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+             stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </div>`).join('');
+
+  // 吸附胶囊：条数 + 最近一条
+  els.dockClipCount.textContent = String(items.length);
+  els.dockClipTitle.textContent = items.length ? clipPreview(items[0].text, 32) : '暂无记录';
+  if (state.tab === 'clip') renderHeader();
+  refreshDockTitle();
 }
 
 /* ---------------- 分类切换 ---------------- */
@@ -669,14 +744,17 @@ window.addEventListener('drop', async (e) => {
 });
 
 function setTab(tab) {
-  state.tab = tab === 'music' ? 'music' : 'todo';
+  state.tab = tab === 'music' ? 'music' : tab === 'clip' ? 'clip' : 'todo';
   els.card.dataset.tab = state.tab;
   Array.from(els.tabs.querySelectorAll('.tab')).forEach((b) => {
     b.classList.toggle('is-active', b.dataset.tab === state.tab);
   });
   els.viewTodo.hidden = state.tab !== 'todo';
   els.viewMusic.hidden = state.tab !== 'music';
+  els.viewClip.hidden = state.tab !== 'clip';
   render();
+  renderClip();
+  renderHeader();
 }
 
 function buildList(nodes, skipGroupLine, active) {
@@ -699,6 +777,10 @@ function buildList(nodes, skipGroupLine, active) {
              <span class="group__text">${n.html || n.text}</span>
              <span class="group__line"></span>
              ${count ? `<span class="group__count">${count}</span>` : ''}
+             <button class="group__del" data-act="delgroup" title="删除这个标题（下面的待办会保留）">
+               <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
+                    stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+             </button>
            </div>`
         );
         break;
@@ -802,7 +884,32 @@ function removeLine(line) {
   const arr = lines();
   if (line < 0 || line >= arr.length) return;
   arr.splice(line, 1);
+  shiftGroupAfterRemove(line);
   commit(arr);
+}
+
+/* 删掉一行后，下面所有行号都上移一位；选中的标题跟着挪，否则会指到别的分组 */
+function shiftGroupAfterRemove(line) {
+  if (state.group === null) return;
+  if (state.group === line) state.group = null;
+  else if (state.group > line) state.group -= 1;
+}
+
+/* 删标题只删那一行 #，底下的待办原样留着（会归到上一个分组） */
+function removeHeading(line) {
+  const arr = lines();
+  if (line < 0 || line >= arr.length) return;
+  const src = String(arr[line] || '');
+  const isHeading = /^\s*#{1,6}\s+/.test(src) || /^\s*<h[1-6][\s>]/i.test(src);
+  if (!isHeading) return;
+  arr.splice(line, 1);
+  // 顺带收掉因此多出来的空行，别让文件里攒一串空白
+  const blank = (s) => s === undefined || !String(s).trim();
+  if (blank(arr[line]) && blank(arr[line - 1])) arr.splice(line, 1);
+  else if (line === 0 && blank(arr[0])) arr.splice(0, 1);
+  shiftGroupAfterRemove(line);
+  commit(arr);
+  toast('已删除标题，下面的待办还留着');
 }
 
 function addTask(text, target) {
@@ -998,10 +1105,34 @@ els.list.addEventListener('click', (e) => {
   const line = Number(row.dataset.line);
   if (btn.dataset.act === 'toggle') toggleTask(line);
   else if (btn.dataset.act === 'del') removeLine(line);
+  else if (btn.dataset.act === 'delgroup') removeHeading(line);
 });
 
 els.btnAdd.addEventListener('click', () => openComposer());
 els.fileTag.addEventListener('click', () => api.revealMd());
+
+/* 剪贴板：点整行 = 复制回去，点 ✕ = 从历史里删掉 */
+els.clipList.addEventListener('click', async (e) => {
+  const row = e.target.closest('.clip');
+  if (!row) return;
+  const id = row.dataset.id;
+  if (e.target.closest('[data-act="delclip"]')) {
+    await api.removeClip(id);
+    toast('已删除这条记录');
+    return;
+  }
+  const res = await api.copyClip(id);
+  if (res && res.ok) toast('已复制到剪贴板');
+  else toast((res && res.error) || '复制失败');
+  if (state.tab === 'clip') renderClip();
+});
+
+els.clipClear.addEventListener('click', async () => {
+  const items = (state.clip && state.clip.items) || [];
+  if (!items.length) return;
+  await api.clearClip();
+  toast('已清空剪贴板历史');
+});
 
 /* 分类切换 */
 els.tabs.addEventListener('click', (e) => {
@@ -1591,6 +1722,47 @@ function buildPanel() {
   startupNote.textContent = '开机自启动是在「启动」文件夹里放一个快捷方式，随时可以在这里关掉；绿色版换了存放位置后需要重新开一次。';
   body.append(startupNote);
 
+  /* ------- 剪贴板 ------- */
+  body.append(sectionTitle('剪贴板', 'clip'));
+  body.append(setRow('记录剪贴板历史', makeSwitch('clipEnabled')));
+  body.append(setRow('最多保留', makeSlider('clipMax', 10, 300, 10, ' 条', 0)));
+
+  const clipRow = document.createElement('div');
+  clipRow.className = 'set set--wide';
+  const clipLabel = document.createElement('span');
+  clipLabel.className = 'set__label';
+  clipLabel.textContent = '记录文件';
+  const clipBtns = document.createElement('div');
+  clipBtns.className = 'pathrow';
+  const clipPath = document.createElement('span');
+  clipPath.className = 'path';
+  clipPath.textContent = (state.clip && state.clip.path) || 'data/clipboard.json';
+  clipPath.title = clipPath.textContent;
+
+  const clipOpen = document.createElement('button');
+  clipOpen.className = 'minibtn';
+  clipOpen.type = 'button';
+  clipOpen.textContent = '打开';
+  clipOpen.addEventListener('click', () => api.revealClip());
+
+  const clipWipe = document.createElement('button');
+  clipWipe.className = 'minibtn';
+  clipWipe.type = 'button';
+  clipWipe.textContent = '清空';
+  clipWipe.addEventListener('click', async () => {
+    await api.clearClip();
+    toast('已清空剪贴板历史');
+  });
+
+  clipBtns.append(clipPath, clipOpen, clipWipe);
+  clipRow.append(clipLabel, clipBtns);
+  body.append(clipRow);
+
+  const clipNote = document.createElement('div');
+  clipNote.className = 'note';
+  clipNote.textContent = '只记录复制过的文字（图片、文件不记录，单条超过 2 万字符会跳过）；超过上限的旧记录自动丢弃。';
+  body.append(clipNote);
+
   /* ------- 数据源 ------- */
   body.append(sectionTitle('数据源', 'source'));
   const pathRow = document.createElement('div');
@@ -1674,8 +1846,10 @@ async function init() {
   els.card.dataset.state = state.mode;
   state.now = data.now || null;
   state.nowAt = Date.now();
+  if (data.clip) state.clip = data.clip;
   layout();
   render();
+  renderClip();
 
   setInterval(() => {
     if (state.tab === 'music' && state.now && state.now.status === 'Playing') paintProgress();
@@ -1686,6 +1860,12 @@ async function init() {
     state.nowAt = Date.now();
     renderMusic();
     renderHeader();
+  });
+
+  api.onClip((payload) => {
+    if (!payload) return;
+    state.clip = payload;
+    renderClip();
   });
 
   api.onMdChanged((payload) => {

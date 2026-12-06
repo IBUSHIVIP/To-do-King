@@ -15,6 +15,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const theme = require('./theme');
 const { NowPlaying } = require('./now-playing');
+const { ClipboardHistory } = require('./clipboard-history');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
 const APP_DIR = path.join(__dirname, '..');
@@ -65,7 +66,9 @@ const DEFAULTS = {
   clamp: 2,
   dock: true,          // 吸附顶部，悬停自动展开
   alwaysOnTop: true,
-  mdPath: ''
+  mdPath: '',
+  clipEnabled: true,   // 记录剪贴板历史
+  clipMax: 60          // 最多保留多少条
 };
 
 const SAMPLE_MD = `# 今天
@@ -115,6 +118,8 @@ const state = {
 let win = null;
 let tray = null;
 let nowPlaying = null;
+let clipHistory = null;
+const CLIP_FILE = path.join(DATA_DIR, 'clipboard.json');
 
 /* ---------------- 目录 / 设置 ---------------- */
 
@@ -602,6 +607,18 @@ function startNowPlaying() {
   nowPlaying.start();
 }
 
+/* ---------------- 剪贴板历史 ---------------- */
+
+function startClipboard() {
+  clipHistory = new ClipboardHistory({
+    file: CLIP_FILE,
+    max: state.settings.clipMax,
+    enabled: state.settings.clipEnabled !== false,
+    onChange: (snap) => send('ui:clip', snap)
+  });
+  clipHistory.start();
+}
+
 /* 兜底：窗口尺寸被外力改乱（DPI 切换、休眠唤醒、动画被打断）时，
    静默对齐回当前形态，避免出现“胶囊被拉成大椭圆”这种残留 */
 function startHealWatch() {
@@ -734,6 +751,12 @@ function refreshTray() {
     { label: '打开待办 .md', click: () => shell.openPath(resolveMdPath()) },
     { label: '编辑主题配置 theme.json', click: () => shell.openPath(THEME_PATH) },
     {
+      label: '清空剪贴板历史',
+      click: () => {
+        if (clipHistory) clipHistory.clear();
+      }
+    },
+    {
       label: '组件设置…',
       click: () => {
         if (!win) return;
@@ -800,6 +823,7 @@ function registerIpc() {
       md,
       paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR },
       now: nowPlaying ? nowPlaying.get() : null,
+      clip: clipHistory ? clipHistory.snapshot() : null,
       autoStart: getAutoStart(),
       version: app.getVersion(),
       platform: process.platform
@@ -834,6 +858,11 @@ function registerIpc() {
     state.settings = Object.assign({}, state.settings, patch || {});
     if ('alwaysOnTop' in (patch || {}) && win) {
       win.setAlwaysOnTop(!!state.settings.alwaysOnTop, 'floating');
+    }
+    // 剪贴板相关设置要同步给记录器，否则界面上关掉了后台还在记
+    if (clipHistory && ('clipEnabled' in (patch || {}) || 'clipMax' in (patch || {}))) {
+      if ('clipEnabled' in (patch || {})) clipHistory.setEnabled(!!state.settings.clipEnabled);
+      if ('clipMax' in (patch || {})) clipHistory.setMax(state.settings.clipMax);
     }
     persist();
     if (state.settings.scale !== prevScale || state.settings.dock !== prevDock) {
@@ -931,6 +960,39 @@ function registerIpc() {
 
   ipcMain.handle('now:get', () => (nowPlaying ? nowPlaying.get() : null));
 
+  /* ---------------- 剪贴板历史 ---------------- */
+
+  ipcMain.handle('clip:list', () => (clipHistory ? clipHistory.snapshot() : { items: [], count: 0 }));
+
+  ipcMain.handle('clip:copy', (_e, id) => {
+    if (!clipHistory) return { ok: false, error: '剪贴板历史还没准备好' };
+    return clipHistory.copy(String(id || ''));
+  });
+
+  ipcMain.handle('clip:remove', (_e, id) => {
+    if (!clipHistory) return { ok: false };
+    return clipHistory.remove(String(id || ''));
+  });
+
+  ipcMain.handle('clip:clear', () => {
+    if (!clipHistory) return { ok: false };
+    return clipHistory.clear();
+  });
+
+  ipcMain.handle('clip:set', (_e, patch) => {
+    if (!clipHistory) return null;
+    const p = patch || {};
+    if ('enabled' in p) clipHistory.setEnabled(p.enabled);
+    if ('max' in p) clipHistory.setMax(p.max);
+    return clipHistory.snapshot();
+  });
+
+  ipcMain.handle('clip:reveal', () => {
+    if (clipHistory && fs.existsSync(CLIP_FILE)) shell.showItemInFolder(CLIP_FILE);
+    else shell.showItemInFolder(DATA_DIR);
+    return true;
+  });
+
   ipcMain.handle('now:refresh', async () => {
     if (!nowPlaying) return null;
     await nowPlaying.reconnect();
@@ -968,6 +1030,7 @@ if (!gotLock) {
     createWindow();
     createTray();
     startNowPlaying();
+    startClipboard();
     startHealWatch();
     startHoverWatch();
 
@@ -995,5 +1058,6 @@ if (!gotLock) {
     if (state.watchedTheme) fs.unwatchFile(state.watchedTheme);
     clearTimeout(state.morphTimer);
     if (nowPlaying) nowPlaying.stop();
+    if (clipHistory) clipHistory.stop();
   });
 }

@@ -1,7 +1,7 @@
 {
   "name": "todo-king",
   "productName": "To-do King",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "顶部吸附式灵动岛桌面待办组件，内容来自本地 .md，附带正在播放面板",
   "main": "app/main.js",
   "author": "wangzhanjie",
