@@ -154,6 +154,16 @@ html, body {
 .card[data-state="dock"] .dock { display: flex; }
 .card[data-state="dock"] .page { display: none; }
 
+.dock__logo {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  margin-right: -2px;
+  /* 小尺寸图标本身带浅色底，加一点点边收住边缘 */
+  box-shadow: inset 0 0 0 1px rgba(var(--line-rgb), .10);
+}
+
 .dock__ring { display: flex; flex: 0 0 auto; }
 
 .dock__txt {
@@ -350,6 +360,28 @@ html, body {
   gap: 10px;
   padding: 16px 16px 10px 20px;
 }
+
+.hd__left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 左上角软件图标：跟标题第一行视觉对齐 */
+.hd__logo {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  margin-top: -3px;
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--line-rgb), .10),
+    0 6px 14px -9px rgba(15, 23, 42, .5);
+}
+
+.hd__meta { min-width: 0; flex: 1 1 auto; }
 
 .hd__title {
   font-size: var(--fs-title);
@@ -990,6 +1022,38 @@ html, body {
   transition: background .16s ease;
 }
 .clip:hover { background: var(--hover); }
+
+/* 图片记录：左边一张缩略图，右边写尺寸和体积 */
+.clip__thumb {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(var(--line-rgb), .10);
+  box-shadow: inset 0 0 0 1px rgba(var(--line-rgb), .10);
+}
+.clip__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.clip__kind {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 6px 2px;
+  border-radius: 5px;
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 76%, var(--text));
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  vertical-align: 1px;
+}
 
 .clip__txt {
   flex: 1 1 auto;

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <!-- 大气亮金色渐变 -->
+    <linearGradient id="royalGold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFD54F" />
+      <stop offset="40%" stop-color="#FFB300" />
+      <stop offset="100%" stop-color="#F57F17" />
+    </linearGradient>
+    <!-- 暗金色，用于制造立体阴影 -->
+    <linearGradient id="darkGold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F57F17" />
+      <stop offset="100%" stop-color="#E65100" />
+    </linearGradient>
+  </defs>
+
+  <!-- 清新樱花粉背景 -->
+  <rect width="512" height="512" rx="116" fill="#FCE4EC"/>
+
+  <!-- ================= 右侧：上移的勾选框与大幅度下移的皇冠 ================= -->
+
+  <!-- 1. 右上：已完成复选框 (To) - 略微上移 -->
+  <rect x="380" y="100" width="80" height="80" rx="18" fill="#22C55E"/>
+  <path d="M 398 140 L 413 155 L 443 120"
+        fill="none" stroke="#FFFFFF" stroke-width="10"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 2. 右中：未完成复选框 (Do) - 略微上移 -->
+  <rect x="380" y="210" width="80" height="80" rx="18"
+        fill="none" stroke="#94A3B8" stroke-width="10"/>
+
+  <!-- 3. 右下：大幅度下移的精致皇冠 (底座下移至 Y=400) -->
+  <g>
+    <!-- 皇冠底座 (Y=400) -->
+    <rect x="380" y="400" width="80" height="12" rx="4" fill="url(#royalGold)" />
+    <!-- 底座下方暗部阴影 -->
+    <rect x="380" y="410" width="80" height="4" rx="2" fill="url(#darkGold)" />
+
+    <!-- 底座点缀圆点 -->
+    <circle cx="392" cy="406" r="2" fill="#FFF59D" />
+    <circle cx="406" cy="406" r="2" fill="#FFF59D" />
+    <circle cx="420" cy="406" r="2" fill="#FFF59D" />
+    <circle cx="434" cy="406" r="2" fill="#FFF59D" />
+    <circle cx="448" cy="406" r="2" fill="#FFF59D" />
+
+    <!-- 皇冠主体（三个尖顶） -->
+    <path d="M 380 400
+             L 392 360
+             L 408 373
+             L 420 350
+             L 432 373
+             L 448 360
+             L 460 400 Z"
+          fill="url(#royalGold)" />
+
+    <!-- 内部切割线 -->
+    <path d="M 392 400 L 392 360" stroke="#FFF59D" stroke-width="3" stroke-linecap="round" opacity="0.6"/>
+    <path d="M 448 400 L 448 360" stroke="#FFF59D" stroke-width="3" stroke-linecap="round" opacity="0.6"/>
+
+    <!-- 顶部三大宝珠 -->
+    <circle cx="392" cy="356" r="5" fill="url(#royalGold)" />
+    <circle cx="448" cy="356" r="5" fill="url(#royalGold)" />
+
+    <!-- 中央最高的宝珠 -->
+    <circle cx="420" cy="346" r="7" fill="url(#royalGold)" />
+    <circle cx="418" cy="344" r="2" fill="#FFFFFF" opacity="0.7" />
+  </g>
+
+
+  <!-- ================= 左侧：保持错落有致的 T 和 D ================= -->
+
+  <!-- 大字母 T (上移结构不变) -->
+  <!-- T 的横线 (Y=115) -->
+  <rect x="30" y="115" width="216" height="56" rx="16" fill="#0F766E"/>
+  <!-- T 的竖线 (Y=115) -->
+  <rect x="110" y="115" width="56" height="240" rx="16" fill="#0F766E"/>
+
+  <!-- 中下方：几何 D (下移结构不变，Y=175) -->
+  <path fill="#0F766E" fill-rule="evenodd" d="
+    M 190 175
+    H 246
+    A 110 110 0 0 1 246 395
+    H 190
+    A 14 14 0 0 1 176 381
+    V 189
+    A 14 14 0 0 1 190 175
+    Z
+    M 246 231
+    A 54 54 0 0 1 246 339
+    Z"/>
+</svg>

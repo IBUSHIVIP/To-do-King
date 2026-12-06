@@ -104,6 +104,7 @@ const state = {
   now: null,
   nowAt: 0,
   clip: { items: [], max: 60, enabled: true, count: 0 },
+  clipSig: '',
   panelOpen: false,
   composerOpen: false,
   autoStart: false,
@@ -348,9 +349,12 @@ function renderHeader() {
     return;
   }
   if (state.tab === 'clip') {
-    const count = (state.clip && state.clip.items ? state.clip.items.length : 0);
+    const items = (state.clip && state.clip.items) || [];
+    const imgs = items.filter((it) => it.kind === 'image').length;
     els.hdTitle.textContent = '剪贴板';
-    els.hdSub.textContent = count ? `${count} 条记录 · 点一下复制回剪贴板` : '还没有记录';
+    els.hdSub.textContent = items.length
+      ? `${items.length} 条记录${imgs ? `（${imgs} 张图片）` : ''} · 点一下复制回剪贴板`
+      : '还没有记录';
     return;
   }
   const h = state.head || { title: '待办', sub: '' };
@@ -387,7 +391,7 @@ function refreshDockTitle() {
   if (state.tab === 'clip') {
     const items = (state.clip && state.clip.items) || [];
     els.dock.title = items.length
-      ? `剪贴板 ${items.length} 条 · 最近：${clipPreview(items[0].text, 40)} · 鼠标移入展开`
+      ? `剪贴板 ${items.length} 条 · 最近：${clipLabel(items[0], 40)} · 鼠标移入展开`
       : '剪贴板还没有记录 · 鼠标移入展开';
     return;
   }
@@ -491,6 +495,24 @@ function clipPreview(text, max) {
   return limit && s.length > limit ? s.slice(0, limit) + '…' : s;
 }
 
+/* 字节数说人话 */
+function clipSize(n) {
+  const v = Number(n) || 0;
+  if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
+  if (v >= 1024) return Math.round(v / 1024) + ' KB';
+  return (v || 0) + ' B';
+}
+
+/* 一条记录在列表 / 胶囊里的短标签 */
+function clipLabel(it, max) {
+  if (!it) return '';
+  if (it.kind === 'image') {
+    const dim = it.w && it.h ? ` ${it.w}×${it.h}` : '';
+    return `图片${dim}`;
+  }
+  return clipPreview(it.text, max);
+}
+
 function renderClip() {
   const c = state.clip || {};
   const items = Array.isArray(c.items) ? c.items : [];
@@ -498,24 +520,46 @@ function renderClip() {
 
   els.clipNote.textContent = c.enabled === false
     ? '记录已关闭 · 在设置里重新打开'
-    : `只记录文字 · 最多 ${max} 条`;
+    : `文字 + 图片 · 最多 ${max} 条`;
+
   els.clipClear.disabled = !items.length;
   els.clipEmpty.hidden = !!items.length;
   els.clipScroller.style.visibility = items.length ? 'visible' : 'hidden';
 
-  els.clipList.innerHTML = items.map((it) => `
-    <div class="clip" data-id="${escapeAttr(it.id)}" title="${escapeAttr(clipPreview(it.text, 200))}">
-      <span class="clip__txt">${MD.escapeHTML(clipPreview(it.text))}</span>
+  /* 只有内容真的变了才重建列表：不然每复制一次就重刷一遍 DOM，
+     点得快的时候会点到刚被换掉的节点上，滚动位置也会跳回去 */
+  const sig = items.map((it) => `${it.id}:${it.at}`).join('|');
+  if (sig !== state.clipSig) {
+    state.clipSig = sig;
+    const keepTop = els.clipScroller.scrollTop;
+    els.clipList.innerHTML = items.map((it) => {
+    const isImg = it.kind === 'image';
+    const tip = isImg
+      ? `点击把这张图复制回剪贴板 · ${clipSize(it.bytes)}`
+      : clipPreview(it.text, 200);
+    const thumb = isImg && it.thumb
+      ? `<span class="clip__thumb"><img src="${it.thumb}" alt=""></span>`
+      : '';
+    const body = isImg
+      ? `<span class="clip__txt"><b class="clip__kind">图片</b>${it.w && it.h ? ` ${it.w}×${it.h}` : ''} · ${clipSize(it.bytes)}</span>`
+      : `<span class="clip__txt">${MD.escapeHTML(clipPreview(it.text))}</span>`;
+    return `
+    <div class="clip${isImg ? ' clip--img' : ''}" data-id="${escapeAttr(it.id)}" title="${escapeAttr(tip)}">
+      ${thumb}
+      ${body}
       <span class="clip__meta">${timeAgo(it.at)}</span>
       <button class="clip__del" data-act="delclip" title="从历史里删掉这一条">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
              stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
       </button>
-    </div>`).join('');
+    </div>`;
+    }).join('');
+    els.clipScroller.scrollTop = keepTop;
+  }
 
   // 吸附胶囊：条数 + 最近一条
   els.dockClipCount.textContent = String(items.length);
-  els.dockClipTitle.textContent = items.length ? clipPreview(items[0].text, 32) : '暂无记录';
+  els.dockClipTitle.textContent = items.length ? clipLabel(items[0], 32) : '暂无记录';
   if (state.tab === 'clip') renderHeader();
   refreshDockTitle();
 }
@@ -1122,7 +1166,7 @@ els.clipList.addEventListener('click', async (e) => {
     return;
   }
   const res = await api.copyClip(id);
-  if (res && res.ok) toast('已复制到剪贴板');
+  if (res && res.ok) toast(res.kind === 'image' ? '图片已复制回剪贴板' : '已复制到剪贴板');
   else toast((res && res.error) || '复制失败');
   if (state.tab === 'clip') renderClip();
 });
@@ -1725,6 +1769,7 @@ function buildPanel() {
   /* ------- 剪贴板 ------- */
   body.append(sectionTitle('剪贴板', 'clip'));
   body.append(setRow('记录剪贴板历史', makeSwitch('clipEnabled')));
+  body.append(setRow('同时记录图片', makeSwitch('clipImages')));
   body.append(setRow('最多保留', makeSlider('clipMax', 10, 300, 10, ' 条', 0)));
 
   const clipRow = document.createElement('div');
@@ -1760,7 +1805,10 @@ function buildPanel() {
 
   const clipNote = document.createElement('div');
   clipNote.className = 'note';
-  clipNote.textContent = '只记录复制过的文字（图片、文件不记录，单条超过 2 万字符会跳过）；超过上限的旧记录自动丢弃。';
+  const cstat = (state.clip && state.clip.stats) || { count: 0, imageCount: 0, imageBytes: 0 };
+  clipNote.textContent =
+    `文字存进 clipboard.json，图片存进同目录的 clips/（长边压到 1280 以内，当前 ${cstat.imageCount} 张、占 ${clipSize(cstat.imageBytes)}）。` +
+    '单条文字超过 2 万字符会跳过；超出上限的旧记录连图片文件一起删掉。';
   body.append(clipNote);
 
   /* ------- 数据源 ------- */

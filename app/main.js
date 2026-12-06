@@ -68,6 +68,7 @@ const DEFAULTS = {
   alwaysOnTop: true,
   mdPath: '',
   clipEnabled: true,   // 记录剪贴板历史
+  clipImages: true,    // 连图片一起记（存在 data/clips/）
   clipMax: 60          // 最多保留多少条
 };
 
@@ -614,6 +615,7 @@ function startClipboard() {
     file: CLIP_FILE,
     max: state.settings.clipMax,
     enabled: state.settings.clipEnabled !== false,
+    images: state.settings.clipImages !== false,
     onChange: (snap) => send('ui:clip', snap)
   });
   clipHistory.start();
@@ -860,8 +862,9 @@ function registerIpc() {
       win.setAlwaysOnTop(!!state.settings.alwaysOnTop, 'floating');
     }
     // 剪贴板相关设置要同步给记录器，否则界面上关掉了后台还在记
-    if (clipHistory && ('clipEnabled' in (patch || {}) || 'clipMax' in (patch || {}))) {
+    if (clipHistory && ('clipEnabled' in (patch || {}) || 'clipMax' in (patch || {}) || 'clipImages' in (patch || {}))) {
       if ('clipEnabled' in (patch || {})) clipHistory.setEnabled(!!state.settings.clipEnabled);
+      if ('clipImages' in (patch || {})) clipHistory.setImages(!!state.settings.clipImages);
       if ('clipMax' in (patch || {})) clipHistory.setMax(state.settings.clipMax);
     }
     persist();
@@ -983,13 +986,21 @@ function registerIpc() {
     if (!clipHistory) return null;
     const p = patch || {};
     if ('enabled' in p) clipHistory.setEnabled(p.enabled);
+    if ('images' in p) clipHistory.setImages(p.images);
     if ('max' in p) clipHistory.setMax(p.max);
     return clipHistory.snapshot();
   });
 
   ipcMain.handle('clip:reveal', () => {
-    if (clipHistory && fs.existsSync(CLIP_FILE)) shell.showItemInFolder(CLIP_FILE);
-    else shell.showItemInFolder(DATA_DIR);
+    // 有图片记录时优先打开图片目录，那里更占地方
+    const dir = clipHistory && clipHistory.imgDir;
+    if (dir && fs.existsSync(dir) && clipHistory.items.some((it) => it.kind === 'image')) {
+      shell.showItemInFolder(path.join(dir, clipHistory.items.find((it) => it.kind === 'image').file));
+    } else if (fs.existsSync(CLIP_FILE)) {
+      shell.showItemInFolder(CLIP_FILE);
+    } else {
+      shell.showItemInFolder(DATA_DIR);
+    }
     return true;
   });
 
