@@ -104,11 +104,37 @@ To-do King/
 
 ```bash
 # 先把 package.json 的 version 改成新版本并提交
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 版本号只有 `package.json` 一处：exe 的文件版本、exe 的文件名、Release 附件名都跟着它走。
+
+### 版本号规则（从 1.0.0 重新起算）
+
+`1.0.0` 是本项目重新起算的起点版本，之前的 2.x 一律作废。之后按语义化版本走：
+
+| 变化 | 版本号 | 例子 |
+| --- | --- | --- |
+| 只修 bug、调参数、改文案 | 第三位 +1 | `1.0.0` → `1.0.1` |
+| 加功能、改界面，兼容旧配置 | 第二位 +1，第三位归零 | `1.0.1` → `1.1.0` |
+| 改了配置格式、旧数据要迁移 | 第一位 +1 | `1.1.0` → `2.0.0` |
+
+一次完整发版的顺序（不要跳步，顺序错了会出现「标签在旧提交上」的坑）：
+
+1. `git checkout dev`，改完代码在本地跑 `npm start` 自测
+2. `npm version patch --no-git-tag-version`（或 minor / major），把 version 改掉
+3. 提交并推送：`git add -A && git commit -m "..." && git push origin dev`
+4. 合并稳定版：`git checkout main && git merge --ff-only dev && git push origin main`
+5. 打标签并推送（这一步才真正发版）：
+   ```bash
+   git tag -a v1.0.1 -m "1.0.1：改了什么"
+   git push origin refs/tags/v1.0.1
+   ```
+6. 等 Actions 的 `build v1.0.1` 变绿，Releases 页会自动多一个带 `To-do King-Setup-1.0.1.exe` 的版本
+7. 装一遍这个 exe，打开设置面板右上角能看到的版本号要和标签一致
+
+`git push origin --tags` 也能推标签，但它会把本地所有没推过的标签一起推上去，容易误发；单推一个标签更稳。
 
 ### 本地打包
 
