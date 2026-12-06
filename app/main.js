@@ -332,7 +332,7 @@ function springCurve(response, zeta) {
 /* 每个形态的弹簧参数；dur 由「剩余不到 0.4px」反算出来，
    只是给 setTimeout 一个停止时间，不是动画时长本身 */
 const SPRING = {
-  open: { response: 0.34, zeta: 1, step: 10, cap: 900 },
+  open: { response: 0.40, zeta: 1, step: 10, cap: 900 },
   dock: { response: 0.27, zeta: 1, step: 10, cap: 800 }
 };
 

@@ -13,13 +13,6 @@
   --line-rgb: 255, 255, 255;
   --sheen-a: .10;
   --shadow: 0 8px 22px -16px rgba(0, 0, 0, .55);
-  --surf: .86;
-  /* 镜面边缘的亮度：深色主题白边压暗一点才不刺眼，浅色主题要靠它撑出轮廓 */
-  --rim-a: .60;
-  /* 玻璃光泽强度：深浅两套主题分别给，避免浅色主题上一片惨白 */
-  --glow-a: .10;
-  /* 玻璃颗粒：feTurbulence 生成的灰度噪点，固定 tile，缩放/形变时不会闪 */
-  --glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.05'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
 
   --font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --fs: 14.5px;
@@ -72,77 +65,17 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* 液态玻璃：一层底色 + 四层“光”。
-     底色用 --surf 控制浓度（设置里的「玻璃浓度」），
-     所有渐变都用绝对长度 / 固定像素平铺，绝不写百分比：
-     百分比渐变会跟着元素高度一起被拉伸，展开动画里每长高一帧就重新算一次颜色，
-     观感上就是面板底部那片颜色在「游动」+ 出现横向色带（格栅阴影）。 */
-  background-color: transparent;
-  background-image:
-    /* 1. 顶部环境光：强调色从上方打进来 */
-    radial-gradient(520px 430px at 50% -230px, rgba(var(--accent-rgb), .30), rgba(var(--accent-rgb), 0) 68%),
-    /* 2. 右上角受光面 */
-    radial-gradient(430px 360px at 100% -110px, rgba(255, 255, 255, calc(var(--glow-a) * .95)), rgba(255, 255, 255, 0) 64%),
-    /* 3. 左下角的地面反光，托住玻璃的厚度 */
-    radial-gradient(560px 420px at 6% 112%, rgba(var(--accent-rgb), .14), rgba(var(--accent-rgb), 0) 62%),
-    /* 4. 玻璃本体：上浅下深，按展开高度定死 */
-    linear-gradient(180deg,
-      rgba(var(--panel-a-rgb), var(--surf)) 0px,
-      rgba(var(--panel-b-rgb), var(--surf)) var(--open-h, 552px)),
-    /* 5. 玻璃颗粒：固定 160px 平铺，不随高度缩放，所以不会在形变时闪 */
-    var(--glass-grain);
-  background-size: auto, auto, auto, auto, 160px 160px;
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, repeat;
-  background-position: 0 0, 0 0, 0 0, 0 0, 0 0;
-  box-shadow:
-    var(--shadow),
-    /* 顶部内高光＝光从上面进玻璃，这一条决定「厚」的感觉 */
-    inset 0 1px 0 rgba(255, 255, 255, calc(var(--glow-a) * 2.0)),
-    /* 底部内阴影＝玻璃下缘的自重 */
-    inset 0 -20px 30px -28px rgba(0, 0, 0, .9),
-    inset 1px 0 0 rgba(255, 255, 255, calc(var(--glow-a) * .45)),
-    inset -1px 0 0 rgba(255, 255, 255, calc(var(--glow-a) * .38));
+  /* 纯色卡片，不做半透明玻璃：
+     Windows 的透明窗口拿不到桌面背景做模糊，任何「透」都只能是掺了 alpha 的
+     假玻璃，代价是桌面文字透进来 + 一圈描边白边。这里直接回到实色，
+     只留一层上浅下深的渐变（用绝对像素定长，避免形变时逐帧重算产生横向色带）。 */
+  background-color: rgba(var(--panel-a-rgb), 1);
+  background-image: linear-gradient(180deg,
+    rgba(var(--panel-a-rgb), 1) 0px,
+    rgba(var(--panel-b-rgb), 1) var(--open-h, 552px));
+  box-shadow: var(--shadow);
   /* 圆角刻意不做动画：靠 min(radius, height/2) 自动从胶囊变卡片 */
-  transition: box-shadow .3s ease;
-}
-
-/* 镜面边缘：1px 渐变描边，上亮下暗、右下再回一点光，
-   这是「玻璃」和「半透明塑料」最大的差别，也是整套效果里性价比最高的一层 */
-.card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(162deg,
-    rgba(255, 255, 255, var(--rim-a)) 0%,
-    rgba(255, 255, 255, calc(var(--rim-a) * .30)) 15%,
-    rgba(255, 255, 255, calc(var(--rim-a) * .08)) 44%,
-    rgba(255, 255, 255, calc(var(--rim-a) * .10)) 66%,
-    rgba(255, 255, 255, calc(var(--rim-a) * .34)) 88%,
-    rgba(255, 255, 255, calc(var(--rim-a) * .55)) 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-}
-
-/* 斜向光泽：玻璃表面的反光带，压在底色之上、内容之下 */
-.card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(116deg,
-    rgba(255, 255, 255, calc(var(--glow-a) * 1.15)) 0%,
-    rgba(255, 255, 255, calc(var(--glow-a) * .40)) 16%,
-    rgba(255, 255, 255, 0) 42%,
-    rgba(255, 255, 255, calc(var(--glow-a) * .18)) 68%,
-    rgba(255, 255, 255, calc(var(--glow-a) * .62)) 100%);
+  transition: box-shadow .25s ease;
 }
 
 /* dock：浮在屏幕顶部正中的圆角矩形小条 */
@@ -151,12 +84,8 @@ html, body {
   cursor: pointer;
 }
 .card[data-state="dock"]:hover {
-  box-shadow:
-    var(--shadow),
-    inset 0 1px 0 rgba(255, 255, 255, calc(var(--glow-a) * 2.4)),
-    inset 0 -14px 24px -18px rgba(var(--accent-rgb), .85),
-    inset 1px 0 0 rgba(255, 255, 255, calc(var(--glow-a) * .6)),
-    inset -1px 0 0 rgba(255, 255, 255, calc(var(--glow-a) * .5));
+  /* 只把投影加深一点，不再画内高光——内高光就是那圈白边 */
+  box-shadow: 0 10px 26px -14px rgba(0, 0, 0, .62);
 }
 
 .card[data-state="open"] {
@@ -190,20 +119,8 @@ html, body {
   animation-delay: calc(var(--ri, 0) * 10ms + 60ms);
 }
 
-/* 展开瞬间的高光扫过：很淡，只为盖住揭开那一瞬间的直线边 */
-.card.is-opening .page::after {
-  content: "";
-  position: absolute;
-  inset: 0 -40%;
-  z-index: 30;
-  pointer-events: none;
-  background: linear-gradient(102deg,
-    transparent 40%,
-    rgba(255, 255, 255, .10) 50%,
-    rgba(var(--accent-rgb), .08) 55%,
-    transparent 65%);
-  animation: sweep .68s cubic-bezier(.26, .5, .3, 1) both;
-}
+/* 展开瞬间不再叠高光扫过：那条斜向亮带在浅色主题上会被读成「一道阴影」，
+   揭开边本身已经被逐行错峰的淡入柔化了 */
 
 @keyframes pageIn {
   from { opacity: 0; }
@@ -221,11 +138,6 @@ html, body {
 @keyframes rowIn {
   from { opacity: 0; transform: translateY(5px); }
   to   { opacity: 1; transform: none; }
-}
-@keyframes sweep {
-  0%   { opacity: 0; transform: translateX(-52%); }
-  25%  { opacity: .75; }
-  100% { opacity: 0; transform: translateX(52%); }
 }
 
 /* ---------------- 顶部小条 ---------------- */
@@ -1203,18 +1115,18 @@ html, body {
   position: absolute;
   inset: 0;
   z-index: 9;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "hd      hd"
+    "outline body";
   border-radius: inherit;
   background:
-    radial-gradient(120% 60% at 50% -20%, rgba(var(--accent-rgb), .16), transparent 62%),
+    radial-gradient(120% 60% at 50% -20%, rgba(var(--accent-rgb), .12), transparent 62%),
     linear-gradient(180deg,
-      rgba(var(--panel-a-rgb), .78) 0px,
-      rgba(var(--panel-b-rgb), .84) var(--open-h, 552px));
-  /* 设置面板浮在待办列表之上，它的「背景」在页面内部，
-     所以这里可以真的做背景模糊：list 被糊掉，玻璃感是实的，也不会透字。 */
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  backdrop-filter: blur(26px) saturate(180%);
+      rgba(var(--panel-a-rgb), 1) 0px,
+      rgba(var(--panel-b-rgb), 1) var(--open-h, 552px));
   opacity: 0;
   transform: translateY(10px);
   pointer-events: none;
@@ -1223,6 +1135,7 @@ html, body {
 .panel.is-open { opacity: 1; transform: none; pointer-events: auto; }
 
 .panel__hd {
+  grid-area: hd;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1243,41 +1156,46 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 设置大纲：横向胶囊，点一下就滚到对应分组 */
+/* 设置大纲：左侧竖排，点一下就滚到对应分组 */
 .outline {
+  grid-area: outline;
   flex: 0 0 auto;
   display: flex;
-  gap: 5px;
-  padding: 1px 12px 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 6px 10px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: 1px solid var(--line);
   scrollbar-width: none;
 }
 .outline::-webkit-scrollbar { display: none; }
 .outline[hidden] { display: none; }
 .outline button {
   flex: 0 0 auto;
-  height: 24px;
-  padding: 0 10px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 8px;
-  background: rgba(var(--line-rgb), .05);
+  border-radius: 7px;
+  background: transparent;
   color: var(--text-faint);
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
+  text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+  transition: background .18s ease, color .18s ease;
 }
-.outline button:hover { background: rgba(var(--line-rgb), .1); color: var(--text); }
+.outline button:hover { background: rgba(var(--line-rgb), .08); color: var(--text); }
 .outline button.is-on {
-  background: rgba(var(--accent-rgb), .9);
-  color: #fff;
-  box-shadow: 0 4px 10px -6px rgba(var(--accent-rgb), .95);
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .panel__body {
-  flex: 1 1 auto;
+  grid-area: body;
   min-height: 0;
   overflow-y: auto;
   padding: 2px 10px 20px;

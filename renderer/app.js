@@ -151,9 +151,6 @@ function applyTheme(t) {
   root.style.setProperty('--accent', t.accent);
   root.style.setProperty('--accent-rgb', rgbTriplet(t.accent));
   root.style.setProperty('--sheen-a', dark ? '.10' : '.9');
-  // 镜面边缘的亮度 + 玻璃光泽强度：深色玻璃白边收着点，浅色玻璃靠边缘撑轮廓
-  root.style.setProperty('--rim-a', dark ? '.58' : '.95');
-  root.style.setProperty('--glow-a', dark ? '.10' : '.15');
   root.style.setProperty('--shadow', dark
     ? '0 10px 26px -18px rgba(0,0,0,.62)'
     : '0 10px 26px -20px rgba(15,23,42,.26)');
@@ -176,7 +173,6 @@ function applySettings(s) {
   root.setProperty('--fw', String(st.fontWeight));
   root.setProperty('--lh', String(st.lineHeight));
   root.setProperty('--ls', `${st.letterSpacing}px`);
-  root.setProperty('--surf', String(st.surface));
   root.setProperty('--radius', `${st.radius}px`);
   root.setProperty('--clamp', String(st.clamp));
 }
@@ -1288,6 +1284,10 @@ function paintOutline() {
   secs.forEach((s, i) => {
     if (s.getBoundingClientRect().top - bodyBox.top <= 46) idx = i;
   });
+  // 滚到底时最后一组未必能顶到判定线（它下面没有内容了），单独兜一下
+  if (secs.length && els.panelBody.scrollTop + els.panelBody.clientHeight >= els.panelBody.scrollHeight - 2) {
+    idx = secs.length - 1;
+  }
   btns.forEach((b, i) => b.classList.toggle('is-on', i === idx));
 }
 
@@ -1578,9 +1578,6 @@ function buildPanel() {
 
   /* ------- 外观 ------- */
   body.append(sectionTitle('外观', 'look'));
-  const surfRow = setRow('玻璃浓度', makeSlider('surface', 0.55, 1, 0.02, '', 2));
-  surfRow.title = '1 = 完全不透；越往下越通透，但桌面文字也会透进面板';
-  body.append(surfRow);
   body.append(setRow('卡片圆角', makeSlider('radius', 12, 40, 1, 'px', 0)));
   body.append(setRow('整体缩放', makeSlider('scale', 0.8, 1.5, 0.05, '', 2)));
 
