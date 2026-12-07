@@ -58,52 +58,83 @@ html, body {
   transform-origin: 0 0;
 }
 
+/* .card 只是一层定位壳，不再自己画底：
+   面板和吸附条拆成两块独立的「卡」，切换形态时才能各走各的
+   （一块往上退到后面，一块从下面升到前面） */
 .card {
   position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+/* 展开态那张卡的实体表面。纯色卡片，不做半透明玻璃：
+   Windows 的透明窗口拿不到桌面背景做模糊，任何「透」都只能是掺了 alpha 的
+   假玻璃，代价是桌面文字透进来 + 一圈描边白边。这里直接回到实色，
+   只留一层上浅下深的渐变（用绝对像素定长，避免形变时逐帧重算产生横向色带）。 */
+.sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  /* 纯色卡片，不做半透明玻璃：
-     Windows 的透明窗口拿不到桌面背景做模糊，任何「透」都只能是掺了 alpha 的
-     假玻璃，代价是桌面文字透进来 + 一圈描边白边。这里直接回到实色，
-     只留一层上浅下深的渐变（用绝对像素定长，避免形变时逐帧重算产生横向色带）。 */
+  border-radius: var(--radius);
   background-color: rgba(var(--panel-a-rgb), 1);
   background-image: linear-gradient(180deg,
     rgba(var(--panel-a-rgb), 1) 0px,
     rgba(var(--panel-b-rgb), 1) var(--open-h, 552px));
   box-shadow: var(--shadow);
-  /* 圆角刻意不做动画：靠 min(radius, height/2) 自动从胶囊变卡片 */
-  transition: box-shadow .25s ease;
+  /* 缩放往上收，卡片贴着屏幕顶边，形变时顶边不动才不跳 */
+  transform-origin: 50% 0;
 }
 
-/* dock：浮在屏幕顶部正中的圆角矩形小条 */
+/* dock：浮在屏幕顶部正中的圆角矩形小条，自己也是一块实体卡 */
 .card[data-state="dock"] {
-  border-radius: 12px;
   cursor: pointer;
 }
-.card[data-state="dock"]:hover {
+.card[data-state="dock"]:hover .dock {
   /* 只把投影加深一点，不再画内高光——内高光就是那圈白边 */
   box-shadow: 0 10px 26px -14px rgba(0, 0, 0, .62);
 }
+.card[data-state="dock"] .sheet { display: none; }
 
-.card[data-state="open"] {
-  border-radius: var(--radius);
+/* ---------------- 形态切换：两张卡前后交替 ----------------
+   展开：小条微飘向上 + 缩小退到后面；面板从窗口下沿升上来，落位时弹一下。
+   收起：面板微飘向上 + 缩小退到后面；小条从下面升回前面，同样回弹。
+   注意：卡片贴着屏幕顶边，向上只有 8px 余量（TOP_GAP），所以退场那张的
+   「往上」只做 6~9px，剩下的距离靠缩小 + 变淡表达「退到后方」。 */
+:root { --swap-dur: 560ms; }
+
+/* 切换过程中两张卡都要在台上 */
+.card.is-swap-open .dock { display: flex; }
+.card[data-state="dock"].is-swap-dock .sheet { display: flex; }
+/* 展开时新卡片（面板）要压在前面：它从下面升上来盖住正在退场的小条。
+   否则小条一边变淡一边压在面板标题上，会看到两行字重影。
+   收起方向相反，小条本来就 z-index:2，自己会盖住正在后退的面板。 */
+.card.is-swap-open .sheet { z-index: 3; }
+
+/* 展开：面板升上来（带一次回弹） */
+.card.is-swap-open .sheet { animation: sheetIn var(--swap-dur) both; }
+/* 展开：小条往上飘走 */
+.card.is-swap-open .dock {
+  animation: dockAway calc(var(--swap-dur) * .62) cubic-bezier(.4, 0, .75, .6) both;
 }
 
-/* 展开 / 收起：窗口外形由主进程补间，这里负责内容的浮现
-   要点：
-   1) 展开时面板按展开态高度「一次成型」，窗口长高只是把它往下揭开，
-      所以内容不做缩放、不做位移，只做一次很短的淡入；
-   2) 绝不在大块元素上用 filter: blur() —— 窗口每帧改尺寸时，
-      模糊滤镜会按 tile 重新计算，接缝处就是一条条横向的「格栅」；
-   3) 列表行按顺序错峰淡入，最后一道路很淡的高光扫过，压住揭开的直线边。 */
-.card.is-opening .page { animation: pageIn .3s cubic-bezier(.16, .68, .24, 1) both; }
-.card.is-opening .dock { animation: dockOut .12s ease-out both; }
-.card.is-docking .dock { animation: islandIn .22s cubic-bezier(.16, .68, .24, 1) both; }
-/* 收起时不再给面板做淡出：内容按展开态高度定死，窗口往回收本身就是「卷帘」，
-   再叠一层透明度反而会出现「空壳子在缩」的画面 */
+/* 收起：面板退到后面 */
+.card[data-state="dock"].is-swap-dock .sheet {
+  animation: sheetAway calc(var(--swap-dur) * .72) cubic-bezier(.4, 0, .75, .6) both;
+}
+/* 收起：小条从下面升回前面（带一次回弹） */
+.card[data-state="dock"].is-swap-dock .dock { animation: dockIn var(--swap-dur) both; }
+
+/* 运动中两张卡都加深投影，把「浮起来」说清楚 */
+.card.is-swap-open .sheet,
+.card.is-swap-open .dock,
+.card[data-state="dock"].is-swap-dock .sheet,
+.card[data-state="dock"].is-swap-dock .dock {
+  box-shadow: 0 18px 38px -18px rgba(0, 0, 0, .5);
+}
 
 /* 展开态：面板固定成展开时的高度（--open-h 由 app.js 从主进程拿到），
    形变过程中不再跟着窗口高度重排 */
@@ -119,21 +150,31 @@ html, body {
   animation-delay: calc(var(--ri, 0) * 10ms + 60ms);
 }
 
-/* 展开瞬间不再叠高光扫过：那条斜向亮带在浅色主题上会被读成「一道阴影」，
-   揭开边本身已经被逐行错峰的淡入柔化了 */
-
-@keyframes pageIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+@keyframes sheetIn {
+  /* 起点在窗口下沿之外：整张卡一开始完全看不见，不会「凭空冒出来」 */
+  0%   { transform: translateY(568px); animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
+  52%  { transform: translateY(-7px);  animation-timing-function: ease-in-out; }
+  66%  { transform: translateY(3.5px); animation-timing-function: ease-in-out; }
+  80%  { transform: translateY(-1.4px); animation-timing-function: ease-in-out; }
+  100% { transform: translateY(0); }
 }
-@keyframes islandIn {
-  0%   { opacity: 0; transform: translateY(-5px) scale(.976); }
-  60%  { opacity: 1; }
-  100% { opacity: 1; transform: none; }
+@keyframes dockAway {
+  0%   { transform: translateY(0) scale(1);      opacity: 1; }
+  55%  { transform: translateY(-6px) scale(.945); opacity: .5; }
+  100% { transform: translateY(-7px) scale(.9);   opacity: 0; }
 }
-@keyframes dockOut {
-  from { opacity: 1; transform: none; }
-  to   { opacity: 0; transform: scale(.96); }
+@keyframes sheetAway {
+  /* 往上收 + 缩小，靠缩小表达「退到后面」（卡片顶着屏幕边，往上走不了几个像素） */
+  0%   { transform: translateY(0) scale(1);       opacity: 1; }
+  60%  { transform: translateY(-6px) scale(.94);  opacity: .55; }
+  100% { transform: translateY(-8px) scale(.9);   opacity: 0; }
+}
+@keyframes dockIn {
+  0%   { transform: translateY(96px);  opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
+  10%  { opacity: 1; }
+  62%  { transform: translateY(-5px);  opacity: 1; animation-timing-function: ease-in-out; }
+  78%  { transform: translateY(2px);   animation-timing-function: ease-in-out; }
+  100% { transform: translateY(0);     opacity: 1; }
 }
 @keyframes rowIn {
   from { opacity: 0; transform: translateY(5px); }
@@ -145,11 +186,19 @@ html, body {
 .dock {
   display: none;
   position: relative;
+  z-index: 2;            /* 切换时压在面板上面：它才是「当前这张」 */
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   gap: 9px;
-  height: 100%;
+  /* 高度写死成 CARD.dock.h：展开动画里卡片壳是 552 高，
+     用 100% 会把这条小卡拉成一大块 */
+  height: 40px;
   padding: 0 16px;
+  border-radius: 12px;
+  background-color: rgba(var(--panel-a-rgb), 1);
+  box-shadow: var(--shadow);
+  transform-origin: 50% 0;
 }
 .card[data-state="dock"] .dock { display: flex; }
 .card[data-state="dock"] .page { display: none; }

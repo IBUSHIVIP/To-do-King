@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   card: $('card'),
   stage: $('stage'),
+  sheet: $('sheet'),
   hdTitle: $('hdTitle'),
   hdSub: $('hdSub'),
   hdArc: $('hdArc'),
@@ -94,7 +95,7 @@ const state = {
     scale: 1
   },
   theme: null,
-  geometry: { zoom: 1, padx: 14, padt: 0, padb: 10, openH: 552 },
+  geometry: { zoom: 1, padx: 14, padt: 8, padb: 10, openH: 552 },
   md: { path: '', content: '' },
   nodes: [],
   sections: [],
@@ -1023,6 +1024,28 @@ function flash(cls, ms) {
   setTimeout(() => els.card.classList.remove(cls), ms);
 }
 
+/* 两张卡交替：动画靠 class 触发，必须先把同名 class 摘掉再强制重排，
+   否则「刚收起就又被悬停展开」时第二次不会重播。
+   结束时机听动画自己的 animationend，不要再在 JS 里写死一份时长。 */
+let swapSeq = 0;
+
+function playSwap(cls) {
+  const my = ++swapSeq;
+  els.card.classList.remove('is-swap-open', 'is-swap-dock');
+  void els.card.offsetWidth;
+  els.card.classList.add(cls);
+
+  const done = () => {
+    // 已经开了新一次切换就不管了，别把新的那次提前掐掉
+    if (my === swapSeq) els.card.classList.remove(cls);
+  };
+  // 主动画在哪张卡上：展开看面板，收起看小条（它们都比配角活得久）
+  const lead = cls === 'is-swap-open' ? els.sheet : els.dock;
+  if (lead) lead.addEventListener('animationend', done, { once: true });
+  // 兜底：窗口被隐藏/动画被打断时 animationend 可能不来
+  setTimeout(done, 2000);
+}
+
 function setMode(mode) {
   if (state.mode === mode) return;
   // 由主进程改窗口尺寸，随后 ui:mode 事件回来再切内容
@@ -1045,6 +1068,11 @@ function applyModeEvent(payload) {
     openH: payload.openH || 0
   };
   layout();
+  // 切换动画的时长由主进程给（正常 560ms，TK_SLOW 调试时会拉长），
+  // 这样两侧不会各写一份数字对不上
+  if (payload.swapMs) {
+    document.documentElement.style.setProperty('--swap-dur', `${payload.swapMs}ms`);
+  }
   const changed = state.mode !== payload.mode;
   state.mode = payload.mode;
   els.card.dataset.state = payload.mode;
@@ -1056,8 +1084,10 @@ function applyModeEvent(payload) {
       els.scroller.scrollTop = 0;
       updateFade();
     });
-  } else if (changed) {
-    flash('is-docking', 240);
+  }
+  // 形态真的变了才演交替动画：缩放、分辨率变化这类「同形态重排」不演
+  if (changed && payload.animate !== false) {
+    playSwap(payload.mode === 'open' ? 'is-swap-open' : 'is-swap-dock');
   }
 }
 

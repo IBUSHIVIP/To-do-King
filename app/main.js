@@ -52,6 +52,10 @@ const PADX = 14;
 const PADB_DOCK = 10;
 const PADB_OPEN = 16;
 const TOP_GAP = 8;   // 卡片顶部离屏幕顶端的距离，做出悬浮椭圆的观感
+/* 卡片上方在窗口内留出的透明余量：切换动画落位时会往上弹一下，
+   没有这块余量，面板顶边会被窗口边缘切平（弹出那一下的圆角会变直角）。
+   窗口整体上移同样的距离，所以卡片在屏幕上的位置不变。 */
+const PADT = 8;
 
 const DEFAULTS = {
   scale: 1,
@@ -109,6 +113,7 @@ const state = {
   hoverEntered: false,   // 这一次展开过程中光标进来过，才允许自动收起
   morphTimer: null,
   modeTimer: null,       // 「收起后延迟下发 ui:mode」的定时器，必须可取消
+  swapTimer: null,       // 切换动画期间延后改窗口尺寸的定时器
   collapseTimer: null,   // 淡出后真正收起的定时器
   animating: false,
   seq: 0,
@@ -266,103 +271,41 @@ function metrics(mode) {
   const ch = Math.round(card.h * k);
   const padb = isOpen ? PADB_OPEN : PADB_DOCK;
   const width = cw + PADX * 2;
-  const height = ch + padb;
+  const height = ch + padb + PADT;
   return {
     zoom: k,
     padx: PADX,
-    padt: 0,
+    padt: PADT,
     padb,
     // 展开态的逻辑高度（未乘缩放）：渲染层用它把面板一次性排好版，
     // 形变过程中窗口只是「揭开」这块已经定型的画面，内部不再逐帧重排
     openH: CARD.open.h,
     bounds: {
       x: Math.round(wa.x + (wa.width - width) / 2),
-      y: wa.y + TOP_GAP,
+      y: wa.y + TOP_GAP - PADT,
       width,
       height
     }
   };
 }
 
-/* 标准 cubic-bezier 求值：让窗口补间的手感可以由曲线精确控制 */
-function cubicBezier(x1, y1, x2, y2) {
-  const ca = (a, b) => 1 - 3 * b + 3 * a;
-  const cb = (a, b) => 3 * b - 6 * a;
-  const cc = (a) => 3 * a;
-  const calc = (t, a, b) => ((ca(a, b) * t + cb(a, b)) * t + cc(a)) * t;
-  const slope = (t, a, b) => 3 * ca(a, b) * t * t + 2 * cb(a, b) * t + cc(a);
-  return (x) => {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    let t = x;
-    for (let i = 0; i < 6; i += 1) {
-      const err = calc(t, x1, x2) - x;
-      if (Math.abs(err) < 1e-5) break;
-      const s = slope(t, x1, x2);
-      if (Math.abs(s) < 1e-6) break;
-      t -= err / s;
-    }
-    t = Math.min(1, Math.max(0, t));
-    return calc(t, y1, y2);
-  };
-}
 
-/* 灵动岛式形变：窗口从圆角小条平滑长成面板
-   宽度两个状态一致，所以实际上只有高度在变。
+/* 形态切换：窗口不再补间长高，改成「瞬切 + 渲染层演两张卡交替」
+   原因：交替动画要两张卡同台，一张从窗口下沿升上来、一张退到后面，
+   所以窗口必须在动画开始前就是展开态的尺寸（多出来的都是透明区），
+   收起时反过来——先把动画演完，最后再把窗口收回去。
+   SWAP_MS 必须和 renderer/styles.css 里的 --swap-dur 一致。 */
+const SWAP_MS = 560;
+// 调试用：TK_SLOW=5 把切换动画放慢 5 倍，方便逐帧看（同时回传给渲染层当 --swap-dur）
+const SWAP_SLOW = Number(process.env.TK_SLOW) || 1;
+const swapDur = () => Math.round(SWAP_MS * SWAP_SLOW);
 
-   现在是「弹簧」而不是定时长的贝塞尔曲线。依据：
-   - Apple WWDC23《Animate with springs》：位移手感由 damping ratio + response 描述，
-     系统自己发起的变化（面板展开、收起）用临界阻尼 damping = 1.0，不回弹；
-     回弹只留给「用户甩出去的」那种带惯性的交互（抽屉、卡片投掷）。
-   - iOS HIG 里抽屉/面板这一档的 response 是 0.3～0.4s，卡片展开 0.4s。
-   临界阻尼的解析解是 x(t) = 1 - (1 + ωt)·e^(-ωt)，ω = 2π / response。
-   它的速度曲线是「起步加速度最大、之后单调衰减到 0」，没有贝塞尔曲线
-   中段突然加速、末端撞停那种速度断层——那个断层就是之前「生硬」的来源。 */
-function springCurve(response, zeta) {
-  const w0 = (2 * Math.PI) / response;
-  const z = Math.max(0.2, Math.min(2, zeta));
-  if (Math.abs(z - 1) < 1e-6) {
-    // 临界阻尼：无回弹、settle 最快
-    return (t) => (t <= 0 ? 0 : 1 - (1 + w0 * t) * Math.exp(-w0 * t));
-  }
-  if (z < 1) {
-    const wd = w0 * Math.sqrt(1 - z * z);
-    return (t) => (t <= 0 ? 0 : 1 - Math.exp(-z * w0 * t)
-      * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t)));
-  }
-  const s = w0 * Math.sqrt(z * z - 1);
-  const r1 = -z * w0 + s;
-  const r2 = -z * w0 - s;
-  return (t) => (t <= 0 ? 0 : 1 - (r2 * Math.exp(r1 * t) - r1 * Math.exp(r2 * t)) / (r2 - r1));
-}
-
-/* 每个形态的弹簧参数；dur 由「剩余不到 0.4px」反算出来，
-   只是给 setTimeout 一个停止时间，不是动画时长本身 */
-const SPRING = {
-  open: { response: 0.40, zeta: 1, step: 10, cap: 900 },
-  dock: { response: 0.27, zeta: 1, step: 10, cap: 800 }
-};
-
-const MORPH = {};
-Object.keys(SPRING).forEach((key) => {
-  const p = SPRING[key];
-  const ease = springCurve(p.response, p.zeta);
-  let dur = p.cap;
-  for (let t = 0; t <= 1.6; t += 0.002) {
-    if (1 - ease(t) < 0.0008) {
-      dur = Math.round(t * 1000);
-      break;
-    }
-  }
-  MORPH[key] = { dur, step: p.step, ease, response: p.response };
-});
-// 调试用：TK_SLOW=5 把形变放慢 5 倍，方便逐帧看曲线
-const MORPH_SLOW = Number(process.env.TK_SLOW) || 1;
-
-function morphTo(mode, animate) {
+function swapTo(mode, animate) {
+  if (!win || win.isDestroyed()) return;
   const target = metrics(mode).bounds;
-  const from = win.getBounds();
-  clearTimeout(state.morphTimer);
+  const ms = swapDur();
+  clearTimeout(state.swapTimer);
+  state.swapTimer = null;
 
   if (!animate) {
     win.setBounds(target);
@@ -370,43 +313,33 @@ function morphTo(mode, animate) {
     return;
   }
 
-  const plan = MORPH[mode] || MORPH.open;
-  const durMs = plan.dur * MORPH_SLOW;
-  const ease = plan.ease;
-
   state.animating = true;
-  const start = Date.now();
-  const step = () => {
-    if (!win || win.isDestroyed()) {
+  if (mode === 'open') {
+    // 先把窗口撑开：透明区域看不见，面板随后从下沿升上来
+    win.setBounds(target);
+    state.swapTimer = setTimeout(() => {
+      state.swapTimer = null;
       state.animating = false;
-      return;
-    }
-    const elapsed = Date.now() - start;
-    // 按真实时间取弹簧值：掉帧只会少画几帧，不会把曲线拉变形
-    const e = Math.min(1, ease(elapsed / 1000 / MORPH_SLOW));
-    win.setBounds({
-      x: Math.round(from.x + (target.x - from.x) * e),
-      y: Math.round(from.y + (target.y - from.y) * e),
-      width: Math.max(1, Math.round(from.width + (target.width - from.width) * e)),
-      height: Math.max(1, Math.round(from.height + (target.height - from.height) * e))
-    });
-    if (elapsed < durMs) {
-      state.morphTimer = setTimeout(step, plan.step);
-    } else {
-      state.animating = false;
+    }, ms);
+  } else {
+    // 动画期间窗口保持大尺寸，否则面板会被窗口边缘切掉
+    state.swapTimer = setTimeout(() => {
+      state.swapTimer = null;
+      if (!win || win.isDestroyed()) return;
       win.setBounds(target);
-    }
-  };
-  step();
+      state.animating = false;
+    }, ms);
+  }
 }
 
 function applyMode(mode, opts) {
   const options = opts || {};
-  const animate = options.animate !== false;
   if (!win || win.isDestroyed()) {
     state.mode = mode;
     return;
   }
+  // 形态没变（换分辨率、调缩放、改设置后的重排）不需要演交替动画，直接对齐尺寸
+  const animate = options.animate !== false && state.mode !== mode;
   state.mode = mode;
   if (mode === 'dock') state.hoverEntered = false;
   const m = metrics(mode);
@@ -419,30 +352,18 @@ function applyMode(mode, opts) {
     padb: m.padb,
     openH: m.openH,
     animate,
+    swapMs: swapDur(),
     seq
   };
-  // 任何一次形态切换都要作废上一次还没发出去的 ui:mode，
-  // 否则「刚收起就又被悬停展开」时，晚到的 dock 事件会让
-  // 大尺寸窗口套上胶囊圆角 —— 就是那个巨大的椭圆
+  // 任何一次形态切换都要作废上一次还没发出去的 ui:mode
   clearTimeout(state.modeTimer);
   state.modeTimer = null;
 
-  // 收起时等形变快结束再换内容：面板先被「卷起」，最后 10% 才换成胶囊，
-  // 这样不会出现「大壳子里塞着一条小胶囊」的怪画面
-  if (mode === 'dock' && animate) {
-    const plan = MORPH[mode] || MORPH.dock;
-    const holdMs = Math.max(60, Math.round(plan.dur * MORPH_SLOW * 0.9));
-    state.modeTimer = setTimeout(() => {
-      state.modeTimer = null;
-      if (state.mode !== 'dock' || seq !== state.seq) return;
-      state.lastSentSeq = seq;
-      send('ui:mode', payload);
-    }, holdMs);
-  } else {
-    state.lastSentSeq = seq;
-    send('ui:mode', payload);
-  }
-  morphTo(mode, animate);
+  // 两个方向都立刻通知渲染层：它需要从头就开始演动画
+  state.lastSentSeq = seq;
+  send('ui:mode', payload);
+
+  swapTo(mode, animate);
   refreshTray();
 }
 
@@ -479,7 +400,10 @@ function startHoverWatch() {
   setInterval(() => {
     if (!win || win.isDestroyed() || state.isQuitting) return;
     const pt = screen.getCursorScreenPoint();
-    const inside = hit(pt, win.getBounds());
+    // 顶部那圈透明余量（PADT）不算「碰上了」：否则鼠标贴到屏幕顶边、在别的软件
+    // 标签栏上划过去时也会被判定为悬停在卡片上，面板自己弹出来
+    const b = win.getBounds();
+    const inside = pt.y >= b.y + PADT && hit(pt, { x: b.x, y: b.y + PADT, width: b.width, height: b.height - PADT });
 
     if (state.animating) {
       if (inside && state.mode === 'open') state.hoverEntered = true;
@@ -568,7 +492,9 @@ function createWindow() {
       padx: m.padx,
       padt: m.padt,
       padb: m.padb,
+      openH: m.openH,
       animate: false,
+      swapMs: swapDur(),
       seq: state.seq
     }), 60);
   });
@@ -633,13 +559,16 @@ function startHealWatch() {
       Math.abs(cur.x - want.x) > 1 || Math.abs(cur.y - want.y) > 1;
     if (!off) return;
     win.setBounds(want);
+    const m = metrics(state.mode);
     send('ui:mode', {
       mode: state.mode,
-      zoom: metrics(state.mode).zoom,
-      padx: PADX,
-      padt: 0,
-      padb: state.mode === 'open' ? PADB_OPEN : PADB_DOCK,
+      zoom: m.zoom,
+      padx: m.padx,
+      padt: m.padt,
+      padb: m.padb,
+      openH: m.openH,
       animate: false,
+      swapMs: swapDur(),
       seq: state.seq
     });
   }, 1200);
