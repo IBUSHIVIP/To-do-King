@@ -63,7 +63,14 @@
             <!-- 展开态左上角的软件图标 -->
             <img class="hd__logo" src="../assets/icon.png" alt="" width="34" height="34">
             <div class="hd__meta">
-              <h1 class="hd__title" id="hdTitle">今天</h1>
+              <div class="hd__titlerow">
+                <h1 class="hd__title" id="hdTitle">今天</h1>
+                <!-- 只看某个标题时，列表里那个标题是隐藏的，删除入口放在这里 -->
+                <button class="hd__del" id="hdDel" hidden title="删除这个标题（下面的待办会保留）" aria-label="删除这个标题">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                       stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>
+              </div>
               <p class="hd__sub" id="hdSub">0 项待办</p>
             </div>
           </div>

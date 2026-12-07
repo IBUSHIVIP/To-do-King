@@ -12,6 +12,7 @@ const els = {
   stage: $('stage'),
   sheet: $('sheet'),
   hdTitle: $('hdTitle'),
+  hdDel: $('hdDel'),
   hdSub: $('hdSub'),
   hdArc: $('hdArc'),
   progress: $('progress'),
@@ -113,6 +114,7 @@ const state = {
   pointerY: null,
   scrollRaf: 0,
   modeSeq: 0,
+  editing: null,
 };
 
 /* ---------------- 工具 ---------------- */
@@ -269,6 +271,17 @@ function renderGroupBar() {
 }
 
 function render() {
+  /* 外部改了 md 或切了分类导致整表重建时，先收掉正在进行的就地编辑，
+     否则那个 contenteditable 会变成孤儿节点，输入的内容也写不回去 */
+  if (state.editing) {
+    const stale = state.editing;
+    state.editing = null;
+    if (stale.el && stale.el.isConnected) {
+      stale.el.removeAttribute('contenteditable');
+      stale.el.classList.remove('is-editing');
+    }
+    api.setBusy(state.panelOpen || state.composerOpen);
+  }
   const parsed = MD.parse(state.md.content);
   state.nodes = parsed.nodes;
 
@@ -293,6 +306,8 @@ function render() {
     ? (active.total ? `${active.total} 项待办 · 已完成 ${active.done}` : '这个标题下还没有待办')
     : (total ? `${total} 项待办 · 已完成 ${done}` : '暂无待办');
   els.hdTitle.textContent = headTitle;
+  /* 选中某个标题时它不在列表里，删除入口挪到头部标题旁边 */
+  if (els.hdDel) els.hdDel.hidden = !(active && state.tab === 'todo');
   state.head = { title: headTitle, sub: headSub };
 
   const percent = active && active.total ? active.done / active.total : globalPercent;
@@ -957,6 +972,146 @@ function removeHeading(line) {
   toast('已删除标题，下面的待办还留着');
 }
 
+/* ---------------- 就地编辑：标题 / 待办 / 行尾时间 ---------------- */
+
+/* 把一行拆成「前缀（缩进、项目符号、勾选框）+ 可编辑正文 + 行尾时间」。
+   编辑只动正文，前后缀原样拼回去，所以 - [ ] 和缩进不会被吃掉。 */
+function splitLine(src) {
+  let m;
+  /* 待办：- [ ] 正文 09:30 */
+  if ((m = src.match(/^(\s*[-*+]\s+\[[ xX]\]\s*)([\s\S]*)$/))) return splitTime(m[1], m[2]);
+  /* 标题：# 正文 ### */
+  if ((m = src.match(/^(\s*#{1,6}\s+)([\s\S]*?)(\s*#*)$/))) {
+    return { prefix: m[1], body: m[2], time: '', tail: m[3] || '' };
+  }
+  /* md 里直接写的 <h2>标题</h2> */
+  if ((m = src.match(/^(\s*<h([1-6])[^>]*>)([\s\S]*?)((?:<\/h\2>)?\s*)$/i))) {
+    return { prefix: m[1], body: m[3].replace(/<[^>]*>/g, '').trim(), time: '', tail: m[4] || '' };
+  }
+  if ((m = src.match(/^(\s*[-*+]\s+)([\s\S]*)$/))) return splitTime(m[1], m[2]);
+  if ((m = src.match(/^(\s*\d+[.)]\s+)([\s\S]*)$/))) return splitTime(m[1], m[2]);
+  if ((m = src.match(/^(\s*>\s?)([\s\S]*)$/))) return { prefix: m[1], body: m[2], time: '', tail: '' };
+  return { prefix: (src.match(/^\s*/) || [''])[0], body: src.trim(), time: '', tail: '' };
+}
+
+function splitTime(prefix, rest) {
+  const t = rest.match(/\s(\d{1,2}:\d{2})\s*$/);
+  if (t && t.index > 0) {
+    return { prefix, body: rest.slice(0, t.index).trimEnd(), time: t[1], tail: '' };
+  }
+  return { prefix, body: rest, time: '', tail: '' };
+}
+
+function joinLine(parts) {
+  return parts.prefix + parts.body + (parts.tail || '') + (parts.time ? ' ' + parts.time : '');
+}
+
+/* 双击文字进入编辑：正文直接变成可编辑区，回车存、Esc 撤、点别处也算存 */
+function beginEdit(el, line, kind) {
+  if (!el || state.editing) return;
+  const arr = lines();
+  const src = arr[line];
+  if (typeof src !== 'string') return;
+  const parts = splitLine(src);
+  if (!parts) return;
+
+  const info = {
+    el,
+    line,
+    kind: kind || 'body',
+    old: el.innerHTML,
+    src,
+    done: false
+  };
+  state.editing = info;
+
+  /* 时间那一栏只放 HH:MM，正文编辑显示不带时间的原文 */
+  el.textContent = info.kind === 'time' ? (parts.time || '') : parts.body;
+  el.classList.add('is-editing');
+  el.setAttribute('contenteditable', 'plaintext-only');
+  el.spellcheck = false;
+  /* 编辑期间别让面板因为鼠标移开就收起来 */
+  api.setBusy(true);
+
+  /* 先聚焦再全选，否则选区会被 focus 清掉 */
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const finish = (save) => {
+    if (info.done) return;
+    info.done = true;
+    el.removeAttribute('contenteditable');
+    el.classList.remove('is-editing');
+    state.editing = null;
+    api.setBusy(state.panelOpen || state.composerOpen);
+    if (!save) {
+      el.innerHTML = info.old;
+      return;
+    }
+    const next = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    applyEdit(info, next);
+  };
+
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false);
+    }
+  });
+  el.addEventListener('blur', () => finish(true));
+  /* 粘贴只收纯文本，免得把一坨 html 塞进来撑坏 md */
+  el.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const txt = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/[\r\n]+/g, ' ');
+    document.execCommand('insertText', false, txt);
+  });
+}
+
+function applyEdit(info, next) {
+  const arr = lines();
+  const src = arr[info.line];
+  if (typeof src !== 'string') return;
+  const parts = splitLine(src);
+
+  if (info.kind === 'time') {
+    if (!next) {
+      /* 清空时间 = 把行尾时间删掉 */
+      parts.time = '';
+      parts.tail = parts.tail || '';
+    } else {
+      const t = next.match(/^(\d{1,2}:\d{2})$/);
+      if (!t) {
+        toast('时间要写成 09:30 这样');
+        render();
+        return;
+      }
+      parts.time = t[1];
+    }
+  } else {
+    if (!next) {
+      toast('内容不能为空，想删就点右边的 ×');
+      render();
+      return;
+    }
+    parts.body = next;
+  }
+
+  const out = joinLine(parts);
+  if (out === src) return;
+  arr[info.line] = out;
+  commit(arr, info.line);
+  toast(info.kind === 'time' ? '时间已更新' : '已保存修改');
+}
+
 function addTask(text, target) {
   const value = String(text || '').trim();
   if (!value) return null;
@@ -1182,8 +1337,52 @@ els.list.addEventListener('click', (e) => {
   else if (btn.dataset.act === 'delgroup') removeHeading(line);
 });
 
+/* 双击就地编辑：点标题改标题、点正文改文字、点时间改时间 */
+els.list.addEventListener('dblclick', (e) => {
+  if (state.editing) return;
+  const timeEl = e.target.closest('.row__time');
+  const row = (timeEl || e.target).closest('[data-line]');
+  if (!row) return;
+  const line = Number(row.dataset.line);
+
+  if (timeEl) {
+    beginEdit(timeEl, line, 'time');
+    return;
+  }
+
+  const title =
+    e.target.closest('.group__text') ||
+    e.target.closest('.row__title') ||
+    row.querySelector('.row__title') ||
+    row.querySelector('.group__text');
+
+  if (title) {
+    beginEdit(title, line, 'body');
+    return;
+  }
+  /* 引用、普通段落这类没有标题节点的行，整行当编辑区 */
+  if (row.matches('.quote, .text')) beginEdit(row, line, 'body');
+});
+
+/* 只看某个标题时，标题从列表里消失了，所以大标题也能双击改 */
+els.hdTitle.addEventListener('dblclick', () => {
+  if (state.tab !== 'todo' || state.editing) return;
+  if (state.group === null) {
+    toast('先在上面选一个标题，再双击改它');
+    return;
+  }
+  beginEdit(els.hdTitle, state.group, 'body');
+});
+
 els.btnAdd.addEventListener('click', () => openComposer());
 els.fileTag.addEventListener('click', () => api.revealMd());
+if (els.hdDel) {
+  els.hdDel.addEventListener('click', () => {
+    if (state.group === null) return;
+    const line = state.group;
+    removeHeading(line);
+  });
+}
 
 /* 剪贴板：点整行 = 复制回去，点 ✕ = 从历史里删掉 */
 els.clipList.addEventListener('click', async (e) => {
