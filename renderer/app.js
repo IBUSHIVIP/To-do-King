@@ -115,6 +115,7 @@ const state = {
   scrollRaf: 0,
   modeSeq: 0,
   editing: null,
+  dragBusy: false,
 };
 
 /* ---------------- 工具 ---------------- */
@@ -131,6 +132,48 @@ function toast(msg) {
   els.toast.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2000);
+}
+
+/* ---------------- 「暂不自动收起」的唯一开关 ----------------
+   设置面板本身不算忙——鼠标移出卡片就该收成顶部小条，
+   以前这里把 panelOpen 也算进 busy，导致进了设置就再也收不回去。
+   真正需要占住 busy 的只有这几种：
+     1) 新建输入框、就地编辑（光标可能停在面板边缘）
+     2) 拖文件进来导入
+     3) 设置里的原生弹层：下拉框、取色器、拖滑块、选文件对话框
+        ——这些弹层会挂到卡片外面，光标必然离开窗口
+   弹层靠「占位 + 超时兜底」处理，绝不会永久卡住。 */
+const holds = new Map();   // reason -> 过期时间戳
+let holdTick = 0;
+
+function syncBusy() {
+  api.setBusy(!!state.composerOpen || !!state.editing || !!state.dragBusy || holds.size > 0);
+}
+
+function holdBusy(reason, ms) {
+  holds.set(reason, Date.now() + (ms || 8000));
+  if (!holdTick) {
+    holdTick = setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      holds.forEach((t, k) => {
+        if (t <= now) {
+          holds.delete(k);
+          changed = true;
+        }
+      });
+      if (changed) syncBusy();
+      if (!holds.size) {
+        clearInterval(holdTick);
+        holdTick = 0;
+      }
+    }, 400);
+  }
+  syncBusy();
+}
+
+function dropBusy(reason) {
+  if (holds.delete(reason)) syncBusy();
 }
 
 function basename(p) {
@@ -280,7 +323,7 @@ function render() {
       stale.el.removeAttribute('contenteditable');
       stale.el.classList.remove('is-editing');
     }
-    api.setBusy(state.panelOpen || state.composerOpen);
+    syncBusy();
   }
   const parsed = MD.parse(state.md.content);
   state.nodes = parsed.nodes;
@@ -726,7 +769,8 @@ function endDrag() {
   clearTimeout(dragTimer);
   dragTimer = 0;
   showDropMask(false);
-  api.setBusy(state.panelOpen || state.composerOpen);
+  state.dragBusy = false;
+  syncBusy();
 }
 
 window.addEventListener('dragenter', (e) => {
@@ -735,7 +779,8 @@ window.addEventListener('dragenter', (e) => {
   dragDepth += 1;
   // 吸附态太小，拖东西过来先展开，不然没地方放
   if (state.mode !== 'open') api.setMode('open');
-  api.setBusy(true);
+  state.dragBusy = true;
+  syncBusy();
   showDropMask(true);
 });
 
@@ -766,7 +811,8 @@ window.addEventListener('drop', async (e) => {
   clearTimeout(dragTimer);
   dragTimer = 0;
   showDropMask(false);
-  api.setBusy(true);
+  state.dragBusy = true;
+  syncBusy();
 
   try {
   const files = Array.from(e.dataTransfer.files || []);
@@ -1031,7 +1077,7 @@ function beginEdit(el, line, kind) {
   el.setAttribute('contenteditable', 'plaintext-only');
   el.spellcheck = false;
   /* 编辑期间别让面板因为鼠标移开就收起来 */
-  api.setBusy(true);
+  syncBusy();
 
   /* 先聚焦再全选，否则选区会被 focus 清掉 */
   el.focus();
@@ -1047,7 +1093,7 @@ function beginEdit(el, line, kind) {
     el.removeAttribute('contenteditable');
     el.classList.remove('is-editing');
     state.editing = null;
-    api.setBusy(state.panelOpen || state.composerOpen);
+    syncBusy();
     if (!save) {
       el.innerHTML = info.old;
       return;
@@ -1571,7 +1617,7 @@ function openComposer(opts) {
   els.composerInput.value = '';
   state.composerOpen = true;
   fillComposerGroups(preferNew);
-  api.setBusy(true);
+  syncBusy();
   if (!preferNew) requestAnimationFrame(() => els.composerInput.focus());
 }
 
@@ -1580,7 +1626,7 @@ function closeComposer() {
   els.composerInput.value = '';
   els.composerNewTitle.value = '';
   state.composerOpen = false;
-  api.setBusy(state.panelOpen);
+  syncBusy();
 }
 
 els.composerInput.addEventListener('keydown', (e) => {
@@ -1623,9 +1669,36 @@ function openPanel(open) {
   state.panelOpen = open;
   els.panel.classList.toggle('is-open', open);
   els.panel.setAttribute('aria-hidden', String(!open));
-  api.setBusy(open || state.composerOpen);
+  // 关掉设置时把弹层占位一起清干净，别留下「永远不收起」的残留
+  if (!open) holds.clear();
+  syncBusy();
   if (open) buildPanel();
 }
+
+/* 设置里的原生弹层（下拉框 / 取色器 / 滑块 / 选文件对话框）会把光标
+   带到卡片外面，这些时刻临时占住 busy，否则面板会在操作中途收起来。
+   全部带超时兜底，事件没回来也不会卡死。 */
+els.panelBody.addEventListener('pointerdown', (e) => {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  if (t.closest('select')) { holdBusy('select', 15000); return; }
+  if (t.closest('input[type="color"]')) { holdBusy('color', 30000); return; }
+  if (t.closest('input[type="range"]')) holdBusy('range', 8000);
+});
+
+els.panelBody.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  if (t.closest('select')) dropBusy('select');
+  else if (t.matches('input[type="color"]')) dropBusy('color');
+});
+
+els.panelBody.addEventListener('focusout', (e) => {
+  const t = e.target;
+  if (t && t.closest && t.closest('select')) dropBusy('select');
+});
+
+document.addEventListener('pointerup', () => dropBusy('range'));
 
 const FONT_CANDIDATES = [
   'Microsoft YaHei UI', 'Microsoft YaHei', '微软雅黑', 'DengXian', '等线', 'SimHei', '黑体',
@@ -2058,7 +2131,14 @@ function buildPanel() {
   choose.type = 'button';
   choose.textContent = '选择';
   choose.addEventListener('click', async () => {
-    const md = await api.chooseMd();
+    // 系统文件对话框是模态的，光标会离开卡片，先占住 busy
+    holdBusy('dialog', 120000);
+    let md = null;
+    try {
+      md = await api.chooseMd();
+    } finally {
+      dropBusy('dialog');
+    }
     if (!md) return;
     state.md = md;
     render();

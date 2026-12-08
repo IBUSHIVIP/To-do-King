@@ -9,7 +9,7 @@
 
 const {
   app, BrowserWindow, ipcMain, dialog, Tray, Menu,
-  nativeImage, nativeTheme, screen, shell
+  nativeImage, nativeTheme, screen, shell, powerMonitor
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -486,6 +486,7 @@ function createWindow() {
 
   win.once('ready-to-show', () => {
     win.showInactive();
+    setTimeout(assertTop, 200);
     setTimeout(() => send('ui:mode', {
       mode: state.mode,
       zoom: m.zoom,
@@ -574,6 +575,29 @@ function startHealWatch() {
   }, 1200);
 }
 
+/* 兜底二：置顶会「静默失效」。
+   打开「始终置顶」后，Windows 的 WS_EX_TOPMOST 有可能被外部悄悄摘掉——
+   全屏程序退出、远程桌面重连、explorer 重启、显示器热插拔都会触发；
+   而 Electron 的 isAlwaysOnTop() 仍然返回 true，光判断它发现不了问题。
+   所以定期重新声明一次：setAlwaysOnTop 补回置顶样式，moveTop 把它抬到
+   置顶组顶端。这两个调用都不抢焦点、不改变尺寸位置。 */
+function assertTop() {
+  if (!win || win.isDestroyed() || state.isQuitting) return;
+  if (!state.settings || !state.settings.alwaysOnTop) return;
+  if (!win.isVisible()) return;
+  try {
+    win.setAlwaysOnTop(true, 'floating');
+    win.moveTop();
+  } catch (err) {
+    console.error('[topmost]', err);
+  }
+}
+
+function startTopWatch() {
+  // 3s 一次：够快能纠正「掉下去了」，又不至于频繁改 z 序
+  setInterval(assertTop, 3000);
+}
+
 /* ---------------- 开机自启动（写「启动」文件夹里的快捷方式） ---------------- */
 
 const STARTUP_LNK = path.join(
@@ -625,8 +649,13 @@ function setAutoStart(on) {
 
 function toggleVisible() {
   if (!win) return;
-  if (win.isVisible()) win.hide();
-  else win.showInactive();
+  if (win.isVisible()) {
+    win.hide();
+  } else {
+    win.showInactive();
+    // 从隐藏状态回来时补一次置顶，个别情况下显示会把置顶样式抹掉
+    setTimeout(assertTop, 120);
+  }
   refreshTray();
 }
 
@@ -960,6 +989,7 @@ if (!gotLock) {
     if (win) {
       win.showInactive();
       applyMode('open');
+      setTimeout(assertTop, 120);
     }
   });
 
@@ -972,7 +1002,14 @@ if (!gotLock) {
     startNowPlaying();
     startClipboard();
     startHealWatch();
+    startTopWatch();
     startHoverWatch();
+
+    // 睡眠唤醒 / 远程桌面重连之后，置顶和窗口尺寸都容易丢，各补一次
+    powerMonitor.on('resume', () => {
+      setTimeout(assertTop, 800);
+      applyMode(state.mode);
+    });
 
     nativeTheme.on('updated', () => {
       pushTheme();
