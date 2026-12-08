@@ -69,6 +69,8 @@
 
     <!-- 面板的实体表面：展开/收起时它整体位移，.page 只负责里面的排版 -->
     <div class="sheet" id="sheet">
+      <!-- 自定义背景图：压在卡片底色之上、内容之下 -->
+      <div class="sheet__bg" id="sheetBg" aria-hidden="true"></div>
       <div class="page" id="page">
         <header class="hd">
           <div class="hd__left">
@@ -107,10 +109,10 @@
         <nav class="tabs" id="tabs">
           <i class="tabs__thumb" aria-hidden="true"></i>
           <button class="tab is-active" data-tab="todo" type="button">待办</button>
+          <button class="tab" data-tab="clip" type="button">剪贴板</button>
           <button class="tab" data-tab="music" type="button">
             音乐<i class="tab__dot" id="tabDot" hidden></i>
           </button>
-          <button class="tab" data-tab="clip" type="button">剪贴板</button>
         </nav>
 
         <!-- 待办 -->

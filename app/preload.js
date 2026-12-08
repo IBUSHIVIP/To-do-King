@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld('todoApi', {
   chooseMd: () => ipcRenderer.invoke('md:choose'),
   revealMd: () => ipcRenderer.invoke('md:reveal'),
 
+  /* 自定义背景图 */
+  chooseBg: () => ipcRenderer.invoke('bg:choose'),
+  clearBg: () => ipcRenderer.invoke('bg:clear'),
+
   /* 正在播放 */
   getNow: () => ipcRenderer.invoke('now:get'),
   controlNow: (action, aumid, position) =>

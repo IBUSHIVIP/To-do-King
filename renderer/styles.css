@@ -89,6 +89,32 @@ html, body {
   transform-origin: 50% 0;
 }
 
+/* 自定义背景图：压在卡片底色之上、内容之下。
+   透明度由 --bg-alpha 控制（设置里的「背景透明度」，100% = 完全透明） */
+.sheet__bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background-image: var(--bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--bg-alpha, 0);
+  transition: opacity .24s ease;
+  pointer-events: none;
+}
+.sheet__bg::after {
+  /* 一层跟着主题走的薄纱，避免亮图把白字吃掉 */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg,
+    rgba(var(--panel-a-rgb), .26) 0%,
+    rgba(var(--panel-b-rgb), .42) 100%);
+}
+
 /* dock：浮在屏幕顶部正中的圆角矩形小条，自己也是一块实体卡 */
 .card[data-state="dock"] {
   cursor: pointer;
@@ -525,8 +551,8 @@ html, body {
   transition: transform .44s cubic-bezier(.34, 1.3, .44, 1);
   pointer-events: none;
 }
-.card[data-tab="music"] .tabs__thumb { transform: translateX(100%); }
-.card[data-tab="clip"] .tabs__thumb { transform: translateX(200%); }
+.card[data-tab="clip"] .tabs__thumb { transform: translateX(100%); }
+.card[data-tab="music"] .tabs__thumb { transform: translateX(200%); }
 
 .tab {
   flex: 1 1 0;
@@ -1148,6 +1174,31 @@ html, body {
 }
 
 .clipview__list { gap: 1px; }
+
+/* 文字 / 图片 分组标题：一条小字 + 一条延伸的细线 */
+.clipsect {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 4px 3px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .1em;
+  color: var(--text-dim);
+}
+.clipsect b {
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+  opacity: .45;
+}
+.clipsect::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: rgba(var(--line-rgb), .12);
+}
+.clipsect:first-child { padding-top: 2px; }
 
 .clip {
   position: relative;

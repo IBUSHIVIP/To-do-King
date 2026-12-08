@@ -219,6 +219,13 @@ function applyTheme(t) {
 
 /* ---------------- 排版 ---------------- */
 
+/* 本地路径 → CSS 能吃的 file:// 地址（盘符、空格、中文都要转义） */
+function cssFileUrl(p) {
+  let s = String(p || '').replace(/\\/g, '/');
+  if (/^[a-zA-Z]:/.test(s)) s = 'file:///' + s;
+  return encodeURI(s).replace(/#/g, '%23').replace(/\?/g, '%3F').replace(/"/g, '%22');
+}
+
 function applySettings(s) {
   state.settings = Object.assign({}, state.settings, s || {});
   const st = state.settings;
@@ -235,6 +242,13 @@ function applySettings(s) {
   root.setProperty('--ls', `${st.letterSpacing}px`);
   root.setProperty('--radius', `${st.radius}px`);
   root.setProperty('--clamp', String(st.clamp));
+
+  // 自定义背景图：bgFade 是「透明度」，100% 就是完全看不见
+  const fadeRaw = Number(st.bgFade);
+  const fade = Math.min(100, Math.max(0, Number.isFinite(fadeRaw) ? fadeRaw : 70));
+  root.setProperty('--bg-image', st.bgImage ? `url("${cssFileUrl(st.bgImage)}")` : 'none');
+  root.setProperty('--bg-alpha', String((100 - fade) / 100));
+
   // 设置里的开关一改，收起态的胶囊统计要跟着变
   if (typeof paintDockSet === 'function') paintDockSet();
 }
@@ -415,9 +429,10 @@ function renderHeader() {
   if (state.tab === 'clip') {
     const items = (state.clip && state.clip.items) || [];
     const imgs = items.filter((it) => it.kind === 'image').length;
+    const texts = items.length - imgs;
     els.hdTitle.textContent = '剪贴板';
     els.hdSub.textContent = items.length
-      ? `${items.length} 条记录${imgs ? `（${imgs} 张图片）` : ''} · 点一下复制回剪贴板`
+      ? `${texts} 条文字 · ${imgs} 张图片 · 点一下复制回剪贴板`
       : '还没有记录';
     return;
   }
@@ -613,10 +628,12 @@ function renderClip() {
   const c = state.clip || {};
   const items = Array.isArray(c.items) ? c.items : [];
   const max = Number(c.max) || 60;
+  const texts = items.filter((it) => it.kind !== 'image');
+  const imgs = items.filter((it) => it.kind === 'image');
 
   els.clipNote.textContent = c.enabled === false
     ? '记录已关闭 · 在设置里重新打开'
-    : `文字 + 图片 · 最多 ${max} 条`;
+    : `文字 ${texts.length} · 图片 ${imgs.length} · 最多 ${max} 条`;
 
   els.clipClear.disabled = !items.length;
   els.clipEmpty.hidden = !!items.length;
@@ -628,18 +645,30 @@ function renderClip() {
   if (sig !== state.clipSig) {
     state.clipSig = sig;
     const keepTop = els.clipScroller.scrollTop;
-    els.clipList.innerHTML = items.map((it) => {
-    const isImg = it.kind === 'image';
-    const tip = isImg
-      ? `点击把这张图复制回剪贴板 · ${clipSize(it.bytes)}`
-      : clipPreview(it.text, 200);
-    const thumb = isImg && it.thumb
-      ? `<span class="clip__thumb"><img src="${it.thumb}" alt=""></span>`
-      : '';
-    const body = isImg
-      ? `<span class="clip__txt"><b class="clip__kind">图片</b>${it.w && it.h ? ` ${it.w}×${it.h}` : ''} · ${clipSize(it.bytes)}</span>`
-      : `<span class="clip__txt">${MD.escapeHTML(clipPreview(it.text))}</span>`;
-    return `
+    els.clipList.innerHTML = clipGroups(texts, imgs);
+    els.clipScroller.scrollTop = keepTop;
+  }
+
+  // 吸附胶囊：条数 + 最近一条
+  els.dockClipCount.textContent = String(items.length);
+  els.dockClipTitle.textContent = items.length ? clipLabel(items[0], 32) : '暂无记录';
+  if (state.tab === 'clip') renderHeader();
+  refreshDockTitle();
+}
+
+/* 一条记录的 HTML */
+function clipRowHTML(it) {
+  const isImg = it.kind === 'image';
+  const tip = isImg
+    ? `点击把这张图复制回剪贴板 · ${clipSize(it.bytes)}`
+    : clipPreview(it.text, 200);
+  const thumb = isImg && it.thumb
+    ? `<span class="clip__thumb"><img src="${it.thumb}" alt=""></span>`
+    : '';
+  const body = isImg
+    ? `<span class="clip__txt"><b class="clip__kind">图片</b>${it.w && it.h ? ` ${it.w}×${it.h}` : ''} · ${clipSize(it.bytes)}</span>`
+    : `<span class="clip__txt">${MD.escapeHTML(clipPreview(it.text))}</span>`;
+  return `
     <div class="clip${isImg ? ' clip--img' : ''}" data-id="${escapeAttr(it.id)}" title="${escapeAttr(tip)}">
       ${thumb}
       ${body}
@@ -649,15 +678,20 @@ function renderClip() {
              stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
       </button>
     </div>`;
-    }).join('');
-    els.clipScroller.scrollTop = keepTop;
-  }
+}
 
-  // 吸附胶囊：条数 + 最近一条
-  els.dockClipCount.textContent = String(items.length);
-  els.dockClipTitle.textContent = items.length ? clipLabel(items[0], 32) : '暂无记录';
-  if (state.tab === 'clip') renderHeader();
-  refreshDockTitle();
+/* 文本和图片分两块列，各自的顺序还是「新的在上」 */
+function clipGroups(texts, imgs) {
+  const out = [];
+  if (texts.length) {
+    out.push(`<div class="clipsect">文字 <b>${texts.length}</b></div>`);
+    out.push(texts.map(clipRowHTML).join(''));
+  }
+  if (imgs.length) {
+    out.push(`<div class="clipsect">图片 <b>${imgs.length}</b></div>`);
+    out.push(imgs.map(clipRowHTML).join(''));
+  }
+  return out.join('');
 }
 
 /* ---------------- 分类切换 ---------------- */
@@ -1798,6 +1832,18 @@ function sectionTitle(text, key) {
 }
 
 /* 设置大纲：把面板里的每个分组做成胶囊，点击滚过去，滚动时高亮当前分组 */
+
+/* 点大纲时先锁住高亮：靠后的分组滚不到判定线（下面没内容了），
+   不锁的话会同时亮两个，看起来像「点了没反应」。
+   锁一直留到用户自己滚轮 / 拖滚动条 / 点面板为止。 */
+let outlineLock = -1;
+
+function releaseOutlineLock() {
+  if (outlineLock < 0) return;
+  outlineLock = -1;
+  paintOutline();
+}
+
 function paintOutline() {
   if (!state.panelOpen) return;
   const btns = Array.from(els.panelOutline.children);
@@ -1812,23 +1858,31 @@ function paintOutline() {
   if (secs.length && els.panelBody.scrollTop + els.panelBody.clientHeight >= els.panelBody.scrollHeight - 2) {
     idx = secs.length - 1;
   }
+  if (outlineLock >= 0) idx = outlineLock;
   btns.forEach((b, i) => b.classList.toggle('is-on', i === idx));
 }
 
 function buildOutline() {
   const secs = Array.from(els.panelBody.querySelectorAll('.sect'));
   els.panelOutline.innerHTML = '';
+  outlineLock = -1;
   secs.forEach((s, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = s.textContent;
     b.dataset.idx = String(i);
     b.addEventListener('click', () => {
-      const top = s.getBoundingClientRect().top - els.panelBody.getBoundingClientRect().top
-        + els.panelBody.scrollTop - 4;
-      els.panelBody.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      const body = els.panelBody;
+      const max = Math.max(0, body.scrollHeight - body.clientHeight);
+      const top = s.getBoundingClientRect().top - body.getBoundingClientRect().top
+        + body.scrollTop - 4;
+      const target = Math.min(max, Math.max(0, top));
+      // 卡片收起成吸附条时面板高度为 0，这时候滚也滚不动，直接跳过
+      if (max > 0 && body.clientHeight > 0 && Math.abs(target - body.scrollTop) > 1) {
+        body.scrollTo({ top: target, behavior: 'smooth' });
+      }
+      outlineLock = i;
       paintOutline();
-      b.classList.add('is-on');
     });
     els.panelOutline.append(b);
   });
@@ -2105,6 +2159,66 @@ function buildPanel() {
   body.append(sectionTitle('外观', 'look'));
   body.append(setRow('卡片圆角', makeSlider('radius', 12, 40, 1, 'px', 0)));
   body.append(setRow('整体缩放', makeSlider('scale', 0.8, 1.5, 0.05, '', 2)));
+
+  /* 自定义背景图 */
+  const bgRow = document.createElement('div');
+  bgRow.className = 'set set--wide';
+  const bgLabel = document.createElement('span');
+  bgLabel.className = 'set__label';
+  bgLabel.textContent = '背景图片';
+  const bgRight = document.createElement('div');
+  bgRight.className = 'pathrow';
+  const bgPath = document.createElement('span');
+  bgPath.className = 'path';
+  bgPath.textContent = state.settings.bgImage ? basename(state.settings.bgImage) : '未设置';
+  bgPath.title = state.settings.bgImage || '';
+
+  const bgPick = document.createElement('button');
+  bgPick.className = 'minibtn';
+  bgPick.type = 'button';
+  bgPick.textContent = '选择';
+  bgPick.addEventListener('click', async () => {
+    // 原生选文件对话框是模态的，光标会离开卡片，先占住 busy
+    holdBusy('dialog', 120000);
+    let res = null;
+    try {
+      res = await api.chooseBg();
+    } finally {
+      dropBusy('dialog');
+    }
+    if (!res) return;
+    if (res.error) { toast(res.error); return; }
+    state.settings.bgImage = res.path;
+    applySettings({ bgImage: res.path });
+    bgPath.textContent = basename(res.path);
+    bgPath.title = res.path;
+    toast('背景已更新');
+  });
+
+  const bgClear = document.createElement('button');
+  bgClear.className = 'minibtn';
+  bgClear.type = 'button';
+  bgClear.textContent = '清除';
+  bgClear.addEventListener('click', async () => {
+    await api.clearBg();
+    state.settings.bgImage = '';
+    applySettings({ bgImage: '' });
+    bgPath.textContent = '未设置';
+    bgPath.title = '';
+    toast('已去掉背景图');
+  });
+
+  bgRight.append(bgPath, bgPick, bgClear);
+  bgRow.append(bgLabel, bgRight);
+  body.append(bgRow);
+
+  body.append(setRow('背景透明度', makeSlider('bgFade', 0, 100, 5, '%', 0)));
+
+  const bgNote = document.createElement('div');
+  bgNote.className = 'note';
+  bgNote.textContent =
+    '图片会复制一份到 data/ 里，换电脑或升级都不会丢。透明度拉到 100% 就是完全看不见，等于关掉；建议 60~80%，字更清楚。';
+  body.append(bgNote);
 
   /* ------- 行为 ------- */
   body.append(sectionTitle('行为', 'behavior'));
@@ -2435,6 +2549,10 @@ async function init() {
       paintOutline();
     });
   }, { passive: true });
+  // 用户自己接管滚动时，别再锁着刚才点的那一项
+  els.panelBody.addEventListener('wheel', releaseOutlineLock, { passive: true });
+  els.panelBody.addEventListener('touchstart', releaseOutlineLock, { passive: true });
+  els.panelBody.addEventListener('pointerdown', releaseOutlineLock);
   api.onWillCollapse(() => {
     els.card.classList.add('is-closing');
     setTimeout(() => els.card.classList.remove('is-closing'), 340);

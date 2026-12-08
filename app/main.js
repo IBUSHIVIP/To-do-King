@@ -72,6 +72,8 @@ const DEFAULTS = {
   letterSpacing: 0,
   radius: 12,
   clamp: 2,
+  bgImage: '',         // 自定义背景图（存在 data/ 下的副本路径，空 = 不启用）
+  bgFade: 70,          // 背景图透明度 %：100 = 完全透明（等于没开）
   dock: true,          // 吸附顶部，悬停自动展开
   alwaysOnTop: true,
   autoUpdate: true,    // 启动后自动检查新版本
@@ -1011,8 +1013,15 @@ function registerIpc() {
     watchMd(md.path);
     watchTheme();
     const m = metrics(state.mode);
+    // 背景图只存文件名，这里还原成绝对路径；文件被删了就当没设
+    const settings = Object.assign({}, state.settings);
+    if (settings.bgImage) {
+      const candidate = path.join(DATA_DIR, path.basename(settings.bgImage));
+      if (fs.existsSync(candidate)) settings.bgImage = candidate;
+      else if (!fs.existsSync(settings.bgImage)) settings.bgImage = '';
+    }
     return {
-      settings: state.settings,
+      settings,
       theme: buildThemePayload(),
       mode: state.mode,
       geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb, openH: m.openH },
@@ -1161,6 +1170,47 @@ function registerIpc() {
   ipcMain.handle('md:reveal', () => {
     shell.showItemInFolder(resolveMdPath());
     return true;
+  });
+
+  /* ---------------- 自定义背景图 ---------------- */
+
+  ipcMain.handle('bg:choose', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: '选择背景图片',
+      defaultPath: DATA_DIR,
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] }]
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    const src = res.filePaths[0];
+    try {
+      const ext = (path.extname(src) || '.png').toLowerCase();
+      const dest = path.join(DATA_DIR, `background${ext}`);
+      // 换图时把上一张删掉，data 里只留一份
+      for (const f of fs.readdirSync(DATA_DIR)) {
+        if (/^background\.(png|jpe?g|webp|bmp|gif)$/i.test(f) && path.join(DATA_DIR, f) !== dest) {
+          try { fs.unlinkSync(path.join(DATA_DIR, f)); } catch (e) {}
+        }
+      }
+      // 源文件本身就是上次那张图时（用户又选了同一张），拷到自己是会报错的
+      if (path.resolve(src) !== path.resolve(dest)) fs.copyFileSync(src, dest);
+      state.settings.bgImage = `background${ext}`;
+      persist();
+      return { path: dest };
+    } catch (err) {
+      return { error: String((err && err.message) || err) };
+    }
+  });
+
+  ipcMain.handle('bg:clear', () => {
+    state.settings.bgImage = '';
+    persist();
+    try {
+      for (const f of fs.readdirSync(DATA_DIR)) {
+        if (/^background\.(png|jpe?g|webp|bmp|gif)$/i.test(f)) fs.unlinkSync(path.join(DATA_DIR, f));
+      }
+    } catch (err) {}
+    return { ok: true };
   });
 
   ipcMain.on('app:quit', () => {
