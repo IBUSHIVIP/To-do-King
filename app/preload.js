@@ -53,6 +53,13 @@ contextBridge.exposeInMainWorld('todoApi', {
   setClip: (patch) => ipcRenderer.invoke('clip:set', patch),
   revealClip: () => ipcRenderer.invoke('clip:reveal'),
 
+  /* 自动更新 */
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openReleases: () => ipcRenderer.invoke('update:releases'),
+
   quit: () => ipcRenderer.send('app:quit'),
   hide: () => ipcRenderer.send('win:hide'),
   version: () => ipcRenderer.invoke('app:version'),
@@ -67,5 +74,6 @@ contextBridge.exposeInMainWorld('todoApi', {
   onMode: (cb) => ipcRenderer.on('ui:mode', (_e, data) => cb(data)),
   onWillCollapse: (cb) => ipcRenderer.on('ui:will-collapse', () => cb()),
   onCancelCollapse: (cb) => ipcRenderer.on('ui:cancel-collapse', () => cb()),
-  onOpenSettings: (cb) => ipcRenderer.on('ui:open-settings', () => cb())
+  onOpenSettings: (cb) => ipcRenderer.on('ui:open-settings', () => cb()),
+  onUpdate: (cb) => ipcRenderer.on('ui:update', (_e, data) => cb(data))
 });

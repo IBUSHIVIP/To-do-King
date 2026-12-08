@@ -316,6 +316,41 @@ html, body {
   min-width: 0;
 }
 
+/* 设置界面：胶囊里换成齿轮图标 + 开关开启统计
+   （必须写在 data-tab 那几条之后，靠层叠顺序盖掉音乐/剪贴板的形态） */
+.dock__set {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.card.is-set .dock__ring,
+.card.is-set .dock__txt,
+.card.is-set .dock__now,
+.card.is-set .dock__clip { display: none; }
+.card.is-set .dock__set { display: flex; }
+.dock__setico { flex: 0 0 auto; display: flex; color: var(--text-faint); }
+.dock__set b {
+  flex: 0 0 auto;
+  padding: 2px 7px 3px;
+  border-radius: 7px;
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dock__settitle {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .dock__art {
   flex: 0 0 auto;
   display: grid;

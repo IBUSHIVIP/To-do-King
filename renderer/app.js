@@ -53,6 +53,8 @@ const els = {
   dockClip: $('dockClip'),
   dockClipCount: $('dockClipCount'),
   dockClipTitle: $('dockClipTitle'),
+  dockSetCount: $('dockSetCount'),
+  dockSetTitle: $('dockSetTitle'),
   tabDot: $('tabDot'),
   dockEq: $('dockEq'),
   dockNow: $('dockNow'),
@@ -116,6 +118,7 @@ const state = {
   modeSeq: 0,
   editing: null,
   dragBusy: false,
+  update: null,
 };
 
 /* ---------------- 工具 ---------------- */
@@ -232,6 +235,8 @@ function applySettings(s) {
   root.setProperty('--ls', `${st.letterSpacing}px`);
   root.setProperty('--radius', `${st.radius}px`);
   root.setProperty('--clamp', String(st.clamp));
+  // 设置里的开关一改，收起态的胶囊统计要跟着变
+  if (typeof paintDockSet === 'function') paintDockSet();
 }
 
 /* ---------------- 布局（窗口尺寸变化后重排舞台） ---------------- */
@@ -444,8 +449,40 @@ function paintProgress() {
   if (state.tab === 'music') els.dockBar.style.width = `${Math.round(pct * 100)}%`;
 }
 
+/* ---------------- 设置形态的胶囊 ----------------
+   在设置界面收起成小条时，别继续挂着待办/剪贴板/音乐的统计，
+   换成齿轮图标 + 开关开启情况（开着几项、开了哪些） */
+const DOCK_SWITCHES = [
+  ['dock', '吸附'],
+  ['alwaysOnTop', '置顶'],
+  ['autoUpdate', '自动更新'],
+  ['clipEnabled', '剪贴板'],
+  ['clipImages', '图片']
+];
+
+function paintDockSet() {
+  if (!els.dockSetCount) return;
+  const items = DOCK_SWITCHES.map(([k, label]) => [!!(state.settings && state.settings[k]), label]);
+  items.push([!!state.autoStart, '自启']);
+  const on = items.filter((it) => it[0]);
+  els.dockSetCount.textContent = `${on.length}/${items.length}`;
+  // 胶囊只有 400px，开了 6 项全列出来会被截断，最多列 3 个，剩下的折成 +N
+  const names = on.map((it) => it[1]);
+  els.dockSetTitle.textContent = names.length
+    ? names.slice(0, 3).join(' · ') + (names.length > 3 ? ` +${names.length - 3}` : '')
+    : '开关全部关闭';
+  if (!state.panelOpen) return;
+  // 底部细线复用成「开关开启比例」，别再留着待办完成度
+  els.dockBar.style.width = `${Math.round((on.length / items.length) * 100)}%`;
+  els.dock.title = `组件设置 · ${on.length}/${items.length} 项已开启 · 鼠标移入展开`;
+}
+
 /* 胶囊顶部的悬停提示：跟着当前分类走 */
 function refreshDockTitle() {
+  if (state.panelOpen) {
+    paintDockSet();
+    return;
+  }
   const n = state.now || {};
   if (state.tab === 'clip') {
     const items = (state.clip && state.clip.items) || [];
@@ -1669,6 +1706,16 @@ function openPanel(open) {
   state.panelOpen = open;
   els.panel.classList.toggle('is-open', open);
   els.panel.setAttribute('aria-hidden', String(!open));
+  // 收起时胶囊要换回「齿轮 + 开关统计」，展开时恢复原样
+  els.card.classList.toggle('is-set', open);
+  if (open) {
+    paintDockSet();
+  } else {
+    // 退出设置：标题和底部细线都还原成待办的口径
+    refreshDockTitle();
+    const d = state.dockTodo || { total: 0, done: 0 };
+    els.dockBar.style.width = `${d.total ? Math.round((d.done / d.total) * 100) : 0}%`;
+  }
   // 关掉设置时把弹层占位一起清干净，别留下「永远不收起」的残留
   if (!open) holds.clear();
   syncBusy();
@@ -1828,6 +1875,7 @@ function makeSwitch(key) {
     btn.setAttribute('aria-checked', String(next));
     state.settings[key] = next;
     api.updateSettings({ [key]: next });
+    paintDockSet();
   });
   return btn;
 }
@@ -2158,7 +2206,128 @@ function buildPanel() {
   pathRow.append(pl, pr);
   body.append(pathRow);
 
+  /* ------- 更新 ------- */
+  body.append(sectionTitle('更新', 'update'));
+
+  const updRow = document.createElement('div');
+  updRow.className = 'set set--wide';
+  const updLabel = document.createElement('span');
+  updLabel.className = 'set__label';
+  updLabel.textContent = '当前版本';
+  const updRight = document.createElement('div');
+  updRight.className = 'pathrow';
+  const updVer = document.createElement('span');
+  updVer.className = 'path';
+  updVer.textContent = 'v' + (state.version || '—');
+  updVer.title = '升级不会动你的 todos.md';
+  const updBtn = document.createElement('button');
+  updBtn.className = 'minibtn';
+  updBtn.type = 'button';
+  updBtn.textContent = '检查更新';
+  const updPage = document.createElement('button');
+  updPage.className = 'minibtn';
+  updPage.type = 'button';
+  updPage.textContent = '发布页';
+  updPage.title = '在浏览器里打开发布页，绿色版从这里手动下载新版';
+  updPage.addEventListener('click', () => api.openReleases());
+  updRight.append(updVer, updBtn, updPage);
+  updRow.append(updLabel, updRight);
+  body.append(updRow);
+
+  const updStatus = document.createElement('div');
+  updStatus.className = 'note';
+  body.append(updStatus);
+
+  body.append(setRow('自动检查更新', makeSwitch('autoUpdate')));
+
+  const updNote = document.createElement('div');
+  updNote.className = 'note';
+  updNote.textContent =
+    '有新版本时只会提示你，装不装由你决定；安装版会直接调起安装向导，绿色版下载完给你打开文件夹、自己替换 exe。todos.md 和 config 都存在用户数据目录里，升级、重装都不会动它。';
+  body.append(updNote);
+
+  updateEls = { status: updStatus, btn: updBtn };
+  paintUpdate();
+
+  updBtn.addEventListener('click', async () => {
+    const cur = state.update || {};
+    if (cur.state === 'ready') {
+      const res = await api.installUpdate();
+      if (!res || !res.ok) toast((res && res.error) || '启动安装程序失败');
+      else if (res.manual) toast('把新 exe 拖到原位置替换即可，todos.md 不会动');
+      else toast('正在退出并启动安装向导');
+      return;
+    }
+    if (cur.state === 'available') {
+      state.update = Object.assign({}, cur, { state: 'downloading', percent: 0 });
+      paintUpdate();
+      state.update = await api.downloadUpdate();
+      paintUpdate();
+      return;
+    }
+    state.update = Object.assign({}, cur, { state: 'checking' });
+    paintUpdate();
+    state.update = await api.checkUpdate();
+    paintUpdate();
+    if (state.update && state.update.state === 'available') toast(`发现新版本 v${state.update.version}`);
+    else if (state.update && state.update.state === 'none') toast('已经是最新版本');
+  });
+
   buildOutline();
+}
+
+/* ---------------- 更新面板 ---------------- */
+
+let updateEls = {};
+
+function paintUpdate() {
+  if (!updateEls.btn) return;
+  const u = state.update || { state: 'idle' };
+  const btn = updateEls.btn;
+  const st = updateEls.status;
+  btn.hidden = false;
+  btn.disabled = false;
+
+  if (u.supported === false) {
+    st.textContent = '开发模式下不检查更新：装好的版本会自动检查，绿色版也能查能下（下完手动替换 exe）。';
+    btn.hidden = true;
+    return;
+  }
+
+  switch (u.state) {
+    case 'checking':
+      st.textContent = '正在检查新版本…';
+      btn.hidden = true;
+      break;
+    case 'none':
+      st.textContent = `已是最新版本${u.version ? `（v${u.version}）` : ''}`;
+      btn.textContent = '再查一次';
+      break;
+    case 'available':
+      st.textContent = `发现新版本 v${u.version}，可以先下载，装不装由你决定。`;
+      btn.textContent = `下载 v${u.version}`;
+      break;
+    case 'downloading':
+      st.textContent = `正在下载安装包 ${u.percent || 0}%…`;
+      btn.hidden = true;
+      break;
+    case 'ready':
+      if (u.portable) {
+        st.textContent = `v${u.version} 已下载。点右边打开所在文件夹，退出本程序后用新文件替换原 exe，数据不受影响。`;
+        btn.textContent = '打开文件夹';
+      } else {
+        st.textContent = `v${u.version} 已下载完成，点右边安装：会先退出本程序，再启动安装向导。`;
+        btn.textContent = '安装并重启';
+      }
+      break;
+    case 'error':
+      st.textContent = `检查失败：${u.error || '网络不可用'}`;
+      btn.textContent = '重试';
+      break;
+    default:
+      st.textContent = '还没检查过，可以手动查一次。';
+      btn.textContent = '检查更新';
+  }
 }
 
 /* 开机自启动：读的是系统「启动」文件夹里的快捷方式，不是本地配置 */
@@ -2175,6 +2344,7 @@ function makeAutoStartSwitch() {
     const res = await api.setAutoStart(next);
     if (res && res.ok) {
       state.autoStart = next;
+      paintDockSet();
       toast(next ? '已开启开机自启动' : '已关闭开机自启动');
     } else {
       paint(!next);
@@ -2188,12 +2358,10 @@ function makeAutoStartSwitch() {
 
 async function init() {
   const data = await api.init();
+  state.version = data.version || '';
+  state.update = data.update || null;
   const verEl = document.getElementById('panelVer');
-  if (verEl) {
-    api.version().then((v) => {
-      verEl.textContent = 'v' + v;
-    }).catch(() => {});
-  }
+  if (verEl) verEl.textContent = 'v' + (state.version || '—');
   state.md = data.md;
   state.autoStart = !!data.autoStart;
   applyTheme(data.theme);
@@ -2246,6 +2414,17 @@ async function init() {
   api.onMode((payload) => applyModeEvent(payload));
 
   api.onOpenSettings(() => openPanel(true));
+
+  /* 更新状态：主进程每检查/下载一步都会推一次 */
+  api.onUpdate((payload) => {
+    if (!payload) return;
+    const prev = (state.update || {}).state;
+    state.update = payload;
+    paintUpdate();
+    if (payload.state === 'available' && prev !== 'available' && !state.panelOpen) {
+      toast(`发现新版本 v${payload.version}，可在设置里更新`);
+    }
+  });
 
   // 设置面板滚动时更新大纲高亮
   let outlineRaf = 0;

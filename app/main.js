@@ -13,6 +13,8 @@ const {
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const https = require('node:https');
+const { spawn } = require('node:child_process');
 const theme = require('./theme');
 const { NowPlaying } = require('./now-playing');
 const { ClipboardHistory } = require('./clipboard-history');
@@ -23,9 +25,11 @@ const APP_DIR = path.join(__dirname, '..');
    此时 process.execPath 指向临时目录，真正的 exe 位置由这两个环境变量给出 */
 const PORTABLE_DIR = process.env.PORTABLE_EXECUTABLE_DIR || '';
 const PORTABLE_EXE = process.env.PORTABLE_EXECUTABLE_FILE || '';
-/* 数据根（开发时=项目根；打包后=exe 所在目录，方便绿色版） */
+/* 数据根（开发时=项目根；绿色版=exe 旁边；安装版=用户数据目录）
+   安装版必须放 %APPDATA%：程序目录在升级安装时会被整体替换，
+   todos.md 放里面会被连带抹掉；绿色版反过来，数据要跟着 exe 走。 */
 const BASE_DIR = app.isPackaged
-  ? (PORTABLE_DIR || path.dirname(process.execPath))
+  ? (PORTABLE_DIR || app.getPath('userData'))
   : APP_DIR;
 /* 真实可执行文件路径：开机自启的快捷方式要指向它，不能指到临时目录 */
 const REAL_EXE = PORTABLE_EXE || process.execPath;
@@ -70,30 +74,18 @@ const DEFAULTS = {
   clamp: 2,
   dock: true,          // 吸附顶部，悬停自动展开
   alwaysOnTop: true,
+  autoUpdate: true,    // 启动后自动检查新版本
   mdPath: '',
   clipEnabled: true,   // 记录剪贴板历史
   clipImages: true,    // 连图片一起记（存在 data/clips/）
   clipMax: 60          // 最多保留多少条
 };
 
+/* 首次运行生成的模板：只放最基础的两个待办，别一上来就塞一堆示例 */
 const SAMPLE_MD = `# 今天
 
-- [ ] !! 先做今天最重要的那一件事 09:30
-- [ ] 回复两封邮件 11:00
-- [ ] 出门走 20 分钟 18:00
-- [x] 整理一下桌面 21:00
-
-# 本周
-
-- [ ] 读完手上那本书的一章
-- [ ] 做一次文件备份
-- [ ] 周末买点菜
-
-# 备忘
-
-> 直接编辑这个 md 文件，组件会自动刷新
-- 勾选条目会写回这个文件
-- 主题配色在 config/theme.json 里改
+- [ ] 喝够八杯水
+- [ ] 打印报告
 `;
 
 const state = {
@@ -134,6 +126,37 @@ function ensureDirs() {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
 }
 
+/* 1.6.0 之前，安装版把 data/ 放在程序目录里，升级安装会连目录一起换掉。
+   现在数据搬到 %APPDATA%，这里做一次性搬迁：新位置没有、老位置有，就复制过去
+   （只复制不删除，万一用户还想从老目录里捞东西也还在）。 */
+function migrateDataDir() {
+  if (!app.isPackaged || PORTABLE_DIR) return;
+  const oldBase = path.dirname(process.execPath);
+  if (!oldBase || path.resolve(oldBase) === path.resolve(BASE_DIR)) return;
+  const oldMd = path.join(oldBase, 'data', 'todos.md');
+  const newMd = path.join(DATA_DIR, 'todos.md');
+  if (!fs.existsSync(oldMd) || fs.existsSync(newMd)) return;
+  try {
+    fs.mkdirSync(BASE_DIR, { recursive: true });
+    fs.cpSync(path.join(oldBase, 'data'), DATA_DIR, { recursive: true });
+    const oldCfg = path.join(oldBase, 'config');
+    if (fs.existsSync(oldCfg)) fs.cpSync(oldCfg, CONFIG_DIR, { recursive: true });
+    console.log('[migrate] 已把旧目录的数据搬到', BASE_DIR);
+  } catch (err) {
+    console.error('[migrate] 搬迁失败', err);
+  }
+}
+
+/* 老版本存下来的 mdPath 一般在程序目录里，数据搬走后要把它改到新位置 */
+function remapMdPath(p) {
+  if (!p) return p;
+  const installDir = path.dirname(process.execPath);
+  const rel = path.relative(installDir, p);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return p;
+  const moved = path.join(BASE_DIR, rel);
+  return fs.existsSync(moved) ? moved : p;
+}
+
 /* 从旧版 data/settings.json 迁移一次 */
 function migrateSettings() {
   ensureDirs();
@@ -148,6 +171,7 @@ function migrateSettings() {
 }
 
 function readSettings() {
+  migrateDataDir();
   migrateSettings();
   let raw = {};
   try {
@@ -156,6 +180,8 @@ function readSettings() {
     raw = {};
   }
   const merged = Object.assign({}, DEFAULTS, raw);
+  // 老版本把待办文件指在程序目录里，升级后要跟着数据一起改到新位置
+  merged.mdPath = remapMdPath(merged.mdPath);
   // 液态玻璃的「透」靠的是光泽分层（顶部高光、斜向 sheen、噪点、强调色晕），
   // 底色保持 1 不透，避免桌面文字透过卡片。想要更通透由用户在设置里下调「玻璃浓度」。
   if (merged.glassRev !== 2) {
@@ -598,6 +624,216 @@ function startTopWatch() {
   setInterval(assertTop, 3000);
 }
 
+/* ---------------- 自动更新 ----------------
+   不引第三方更新库：直接读 GitHub Releases 的 latest，比对版本号，
+   用户点「下载」把安装包拉到临时目录，点「安装并重启」再起安装程序。
+   这样绿色版、安装版都能用同一套逻辑（绿色版只提示去 Releases 下载）。 */
+const REPO_SLUG = 'IBUSHIVIP/To-do-King';
+const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;   // 自动检查间隔 6 小时
+
+const upd = {
+  state: 'idle',      // idle | checking | none | available | downloading | ready | error | unsupported
+  supported: true,
+  portable: !!PORTABLE_DIR,
+  version: '',
+  assetUrl: '',
+  assetName: '',
+  pageUrl: '',
+  percent: 0,
+  error: '',
+  file: '',
+  at: 0
+};
+let updPushAt = 0;
+
+/* 绿色版也能查能下，只是不能自己覆盖自己：下完提示手动换 exe。
+   开发态（没打包）没有安装包可谈，直接标成不支持。 */
+const IS_PORTABLE = !!PORTABLE_DIR;
+
+function canUpdate() {
+  return app.isPackaged;
+}
+
+function pushUpdate(force) {
+  const now = Date.now();
+  if (!force && now - updPushAt < 200) return;
+  updPushAt = now;
+  send('ui:update', Object.assign({}, upd, { supported: canUpdate() }));
+}
+
+function httpJson(url, hop) {
+  const depth = hop || 0;
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, {
+      headers: { 'User-Agent': 'To-do-King-Updater', Accept: 'application/vnd.github+json' },
+      timeout: 15000
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && depth < 4) {
+        res.resume();
+        httpJson(res.headers.location, depth + 1).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`HTTP ${res.statusCode}`));
+        return;
+      }
+      let buf = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { buf += c; });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(buf));
+        } catch (err) {
+          reject(new Error('返回内容不是 JSON'));
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    req.on('error', reject);
+  });
+}
+
+function verNum(v) {
+  return String(v || '').replace(/^v/i, '').split(/[.-]/).slice(0, 3)
+    .map((x) => parseInt(x, 10) || 0);
+}
+
+function isNewer(a, b) {
+  const x = verNum(a);
+  const y = verNum(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (x[i] > y[i]) return true;
+    if (x[i] < y[i]) return false;
+  }
+  return false;
+}
+
+async function checkUpdate() {
+  if (!canUpdate()) {
+    upd.supported = false;
+    upd.state = 'unsupported';
+    pushUpdate(true);
+    return Object.assign({}, upd);
+  }
+  upd.supported = true;
+  upd.state = 'checking';
+  upd.error = '';
+  pushUpdate(true);
+  try {
+    const rel = await httpJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
+    const tag = String(rel.tag_name || '');
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    // GitHub 会把附件名里的空格换成点：To-do King-Setup-1.6.0.exe → To-do.King-Setup-1.6.0.exe
+    const exe = assets.find((a) => /setup[-.\s]?\d+\.\d+\.\d+\.exe$/i.test(String(a.name || '')));
+    upd.version = tag.replace(/^v/i, '');
+    upd.pageUrl = rel.html_url || '';
+    if (exe && isNewer(tag, app.getVersion())) {
+      upd.state = 'available';
+      upd.assetUrl = exe.browser_download_url || '';
+      upd.assetName = String(exe.name || `To-do-King-${upd.version}.exe`);
+      upd.percent = 0;
+    } else {
+      upd.state = 'none';
+      upd.assetUrl = '';
+    }
+  } catch (err) {
+    upd.state = 'error';
+    upd.error = String((err && err.message) || err);
+  }
+  upd.at = Date.now();
+  pushUpdate(true);
+  return Object.assign({}, upd, { supported: canUpdate() });
+}
+
+function downloadTo(url, target, hop) {
+  const depth = hop || 0;
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, {
+      headers: { 'User-Agent': 'To-do-King-Updater' },
+      timeout: 60000
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && depth < 4) {
+        res.resume();
+        downloadTo(res.headers.location, target, depth + 1).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`HTTP ${res.statusCode}`));
+        return;
+      }
+      const total = Number(res.headers['content-length']) || 0;
+      let got = 0;
+      const file = fs.createWriteStream(target);
+      res.on('data', (chunk) => {
+        got += chunk.length;
+        if (total) {
+          upd.percent = Math.min(99, Math.round((got / total) * 100));
+          pushUpdate(false);
+        }
+      });
+      res.pipe(file);
+      file.on('finish', () => file.close(() => resolve(target)));
+      file.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('下载超时')));
+    req.on('error', reject);
+  });
+}
+
+async function downloadUpdate() {
+  if (upd.state !== 'available' || !upd.assetUrl) return Object.assign({}, upd);
+  const target = path.join(app.getPath('temp'), upd.assetName || `To-do-King-${upd.version}.exe`);
+  upd.state = 'downloading';
+  upd.percent = 0;
+  upd.error = '';
+  pushUpdate(true);
+  try {
+    if (fs.existsSync(target)) fs.unlinkSync(target);
+    await downloadTo(upd.assetUrl, target);
+    upd.state = 'ready';
+    upd.file = target;
+    upd.percent = 100;
+  } catch (err) {
+    upd.state = 'error';
+    upd.error = String((err && err.message) || err);
+  }
+  pushUpdate(true);
+  return Object.assign({}, upd, { supported: canUpdate() });
+}
+
+function installUpdate() {
+  if (!upd.file || !fs.existsSync(upd.file)) return { ok: false, error: '安装包还没下载好' };
+  // 绿色版是临时目录里跑起来的副本，只能把下载好的 exe 交给用户自己替换
+  if (IS_PORTABLE) {
+    shell.showItemInFolder(upd.file);
+    return { ok: true, manual: true };
+  }
+  try {
+    const child = spawn(upd.file, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+  // 安装程序会替换程序目录，先把本进程退掉，避免「文件被占用」
+  setTimeout(() => {
+    state.isQuitting = true;
+    app.quit();
+  }, 900);
+  return { ok: true };
+}
+
+function startUpdateWatch() {
+  if (!canUpdate() || state.settings.autoUpdate === false) return;
+  setTimeout(() => {
+    if (state.settings && state.settings.autoUpdate !== false) checkUpdate();
+  }, 8000);
+  setInterval(() => {
+    if (state.settings && state.settings.autoUpdate !== false) checkUpdate();
+  }, UPDATE_INTERVAL);
+}
+
 /* ---------------- 开机自启动（写「启动」文件夹里的快捷方式） ---------------- */
 
 const STARTUP_LNK = path.join(
@@ -786,6 +1022,7 @@ function registerIpc() {
       clip: clipHistory ? clipHistory.snapshot() : null,
       autoStart: getAutoStart(),
       version: app.getVersion(),
+      update: Object.assign({}, upd, { supported: canUpdate() }),
       platform: process.platform
     };
   });
@@ -806,6 +1043,16 @@ function registerIpc() {
   ipcMain.handle('app:autostart-get', () => getAutoStart());
   ipcMain.handle('app:version', () => app.getVersion());
 
+  /* ---------------- 自动更新 ---------------- */
+  ipcMain.handle('update:status', () => Object.assign({}, upd, { supported: canUpdate() }));
+  ipcMain.handle('update:check', () => checkUpdate());
+  ipcMain.handle('update:download', () => downloadUpdate());
+  ipcMain.handle('update:install', () => installUpdate());
+  ipcMain.handle('update:releases', () => {
+    shell.openExternal(`https://github.com/${REPO_SLUG}/releases`);
+    return true;
+  });
+
   ipcMain.handle('app:autostart-set', (_e, on) => {
     const res = setAutoStart(!!on);
     refreshTray();
@@ -819,6 +1066,8 @@ function registerIpc() {
     if ('alwaysOnTop' in (patch || {}) && win) {
       win.setAlwaysOnTop(!!state.settings.alwaysOnTop, 'floating');
     }
+    // 刚打开自动更新开关：立刻查一次，别等下一轮 6 小时
+    if (patch && patch.autoUpdate === true) setTimeout(() => checkUpdate(), 400);
     // 剪贴板相关设置要同步给记录器，否则界面上关掉了后台还在记
     if (clipHistory && ('clipEnabled' in (patch || {}) || 'clipMax' in (patch || {}) || 'clipImages' in (patch || {}))) {
       if ('clipEnabled' in (patch || {})) clipHistory.setEnabled(!!state.settings.clipEnabled);
@@ -1004,6 +1253,7 @@ if (!gotLock) {
     startHealWatch();
     startTopWatch();
     startHoverWatch();
+    startUpdateWatch();
 
     // 睡眠唤醒 / 远程桌面重连之后，置顶和窗口尺寸都容易丢，各补一次
     powerMonitor.on('resume', () => {
