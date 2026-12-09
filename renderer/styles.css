@@ -104,6 +104,16 @@ html, body {
   transition: opacity .24s ease;
   pointer-events: none;
 }
+/* 视频背景（mp4 / webm）：铺满整层并裁切，透明度跟着同一层走 */
+.sheet__bgvid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
 .sheet__bg::after {
   /* 一层跟着主题走的薄纱，避免亮图把白字吃掉 */
   content: "";
@@ -356,6 +366,9 @@ html, body {
 .card.is-set .dock__now,
 .card.is-set .dock__clip { display: none; }
 .card.is-set .dock__set { display: flex; }
+/* 设置形态只留软件图标 + 齿轮 + 「设置」二字：统计、底部细线、箭头都不显示 */
+.card.is-set .dock__bar,
+.card.is-set .dock__chev { display: none; }
 .dock__setico { flex: 0 0 auto; display: flex; color: var(--text-faint); }
 .dock__set b {
   flex: 0 0 auto;

@@ -45,6 +45,10 @@ const SETTINGS_PATH = path.join(CONFIG_DIR, 'settings.json');
 const THEME_PATH = path.join(CONFIG_DIR, 'theme.json');
 const DEFAULT_MD = path.join(DATA_DIR, 'todos.md');
 
+/* 背景文件：data/background.<ext>，图片 / GIF / 视频都往这一个位置放 */
+const BG_FILE_RE = /^background\.(png|jpe?g|webp|bmp|gif|mp4|webm|m4v|mov|ogv)$/i;
+const BG_VIDEO_RE = /^\.(mp4|webm|m4v|mov|ogv)$/i;
+
 /* 卡片本体尺寸（逻辑像素）与窗口留白（阴影用）
    dock / open 宽度必须一致：形变时只往下长，才像灵动岛 */
 const CARD_W = 400;
@@ -1365,27 +1369,31 @@ function registerIpc() {
 
   ipcMain.handle('bg:choose', async () => {
     const res = await dialog.showOpenDialog(win, {
-      title: '选择背景图片',
+      title: '选择背景（图片 / GIF / 视频）',
       defaultPath: DATA_DIR,
       properties: ['openFile'],
-      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] }]
+      filters: [
+        { name: '图片或视频', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'mp4', 'webm', 'm4v'] },
+        { name: '图片（含 GIF）', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
+        { name: '视频', extensions: ['mp4', 'webm', 'm4v'] }
+      ]
     });
     if (res.canceled || !res.filePaths.length) return null;
     const src = res.filePaths[0];
     try {
       const ext = (path.extname(src) || '.png').toLowerCase();
       const dest = path.join(DATA_DIR, `background${ext}`);
-      // 换图时把上一张删掉，data 里只留一份
+      // 换背景时把上一份删掉，data 里只留一份
       for (const f of fs.readdirSync(DATA_DIR)) {
-        if (/^background\.(png|jpe?g|webp|bmp|gif)$/i.test(f) && path.join(DATA_DIR, f) !== dest) {
+        if (BG_FILE_RE.test(f) && path.join(DATA_DIR, f) !== dest) {
           try { fs.unlinkSync(path.join(DATA_DIR, f)); } catch (e) {}
         }
       }
-      // 源文件本身就是上次那张图时（用户又选了同一张），拷到自己是会报错的
+      // 源文件本身就是上次那份时（用户又选了同一张），拷到自己是会报错的
       if (path.resolve(src) !== path.resolve(dest)) fs.copyFileSync(src, dest);
       state.settings.bgImage = `background${ext}`;
       persist();
-      return { path: dest };
+      return { path: dest, video: BG_VIDEO_RE.test(ext) };
     } catch (err) {
       return { error: String((err && err.message) || err) };
     }
@@ -1396,7 +1404,7 @@ function registerIpc() {
     persist();
     try {
       for (const f of fs.readdirSync(DATA_DIR)) {
-        if (/^background\.(png|jpe?g|webp|bmp|gif)$/i.test(f)) fs.unlinkSync(path.join(DATA_DIR, f));
+        if (BG_FILE_RE.test(f)) fs.unlinkSync(path.join(DATA_DIR, f));
       }
     } catch (err) {}
     return { ok: true };

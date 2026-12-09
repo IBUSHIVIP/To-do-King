@@ -59,6 +59,7 @@ const els = {
   dockClipTitle: $('dockClipTitle'),
   dockSetCount: $('dockSetCount'),
   dockSetTitle: $('dockSetTitle'),
+  sheetBgVid: $('sheetBgVid'),
   tabDot: $('tabDot'),
   dockEq: $('dockEq'),
   dockNow: $('dockNow'),
@@ -231,6 +232,58 @@ function cssFileUrl(p) {
   return encodeURI(s).replace(/#/g, '%23').replace(/\?/g, '%3F').replace(/"/g, '%22');
 }
 
+/* 背景是「静图/gif」还是「视频」：gif 交给 CSS 背景自己动，视频用一层 <video> 画 */
+const BG_VIDEO_RE = /\.(mp4|webm|m4v|mov|ogv)$/i;
+
+function isVideoBg(p) {
+  return BG_VIDEO_RE.test(String(p || ''));
+}
+
+function bgVideo() {
+  return els.sheetBgVid || null;
+}
+
+/* 视频背景的播放控制：有片就放，没片就把 src 摘掉（否则解码器一直挂着），
+   收成吸附条时暂停——那时候看不见，没必要占 GPU */
+function syncBgMedia(replay) {
+  const vid = bgVideo();
+  if (!vid) return;
+  const path = (state.settings && state.settings.bgImage) || '';
+  const on = !!path && isVideoBg(path);
+  const src = on ? cssFileUrl(path) : '';
+  const cur = vid.getAttribute('src') || '';
+
+  if (!on) {
+    if (cur) {
+      vid.pause();
+      vid.removeAttribute('src');
+      vid.load();
+    }
+    vid.hidden = true;
+    return;
+  }
+
+  if (cur !== src || replay) {
+    if (cur !== src) {
+      vid.src = src;
+      vid.load();
+    }
+    vid.hidden = false;
+    const p = vid.play();
+    if (p && p.catch) p.catch(() => {});
+    return;
+  }
+
+  vid.hidden = false;
+  const docked = els.card.dataset.state === 'dock';
+  if (docked) {
+    if (!vid.paused) vid.pause();
+  } else if (vid.paused) {
+    const p = vid.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+}
+
 function applySettings(s) {
   state.settings = Object.assign({}, state.settings, s || {});
   const st = state.settings;
@@ -248,11 +301,13 @@ function applySettings(s) {
   root.setProperty('--radius', `${st.radius}px`);
   root.setProperty('--clamp', String(st.clamp));
 
-  // 自定义背景图：bgFade 是「透明度」，100% 就是完全看不见
+  // 自定义背景：bgFade 是「透明度」，100% 就是完全看不见
   const fadeRaw = Number(st.bgFade);
   const fade = Math.min(100, Math.max(0, Number.isFinite(fadeRaw) ? fadeRaw : 70));
-  root.setProperty('--bg-image', st.bgImage ? `url("${cssFileUrl(st.bgImage)}")` : 'none');
+  const video = !!st.bgImage && isVideoBg(st.bgImage);
+  root.setProperty('--bg-image', st.bgImage && !video ? `url("${cssFileUrl(st.bgImage)}")` : 'none');
   root.setProperty('--bg-alpha', String((100 - fade) / 100));
+  syncBgMedia();
 
   // 设置里的开关一改，收起态的胶囊统计要跟着变
   if (typeof paintDockSet === 'function') paintDockSet();
@@ -470,8 +525,8 @@ function paintProgress() {
 }
 
 /* ---------------- 设置形态的胶囊 ----------------
-   在设置界面收起成小条时，别继续挂着待办/剪贴板/音乐的统计，
-   换成齿轮图标 + 开关开启情况（开着几项、开了哪些） */
+   在设置界面收起成小条时，只露三样东西：软件图标（小条左侧常驻）、齿轮、「设置」。
+   开关开了几项这种统计不再往外摆，挪到悬停提示里 */
 const DOCK_SWITCHES = [
   ['dock', '吸附'],
   ['alwaysOnTop', '置顶'],
@@ -481,19 +536,15 @@ const DOCK_SWITCHES = [
 ];
 
 function paintDockSet() {
-  if (!els.dockSetCount) return;
+  if (!els.dockSetTitle) return;
+  els.dockSetTitle.textContent = '设置';
+  if (!state.panelOpen) {
+    els.dock.title = '组件设置 · 鼠标移入展开';
+    return;
+  }
   const items = DOCK_SWITCHES.map(([k, label]) => [!!(state.settings && state.settings[k]), label]);
   items.push([!!state.autoStart, '自启']);
   const on = items.filter((it) => it[0]);
-  els.dockSetCount.textContent = `${on.length}/${items.length}`;
-  // 胶囊只有 400px，开了 6 项全列出来会被截断，最多列 3 个，剩下的折成 +N
-  const names = on.map((it) => it[1]);
-  els.dockSetTitle.textContent = names.length
-    ? names.slice(0, 3).join(' · ') + (names.length > 3 ? ` +${names.length - 3}` : '')
-    : '开关全部关闭';
-  if (!state.panelOpen) return;
-  // 底部细线复用成「开关开启比例」，别再留着待办完成度
-  els.dockBar.style.width = `${Math.round((on.length / items.length) * 100)}%`;
   els.dock.title = `组件设置 · ${on.length}/${items.length} 项已开启 · 鼠标移入展开`;
 }
 
@@ -1368,6 +1419,8 @@ function applyModeEvent(payload) {
   const changed = state.mode !== payload.mode;
   state.mode = payload.mode;
   els.card.dataset.state = payload.mode;
+  // 视频背景跟着显隐走：收起时暂停，展开时接着放
+  syncBgMedia();
   els.card.classList.remove('is-closing');
   if (payload.mode === 'open') {
     if (changed) flash('is-opening', 820);
@@ -2302,7 +2355,7 @@ function buildPanel() {
   bgRow.className = 'set set--wide';
   const bgLabel = document.createElement('span');
   bgLabel.className = 'set__label';
-  bgLabel.textContent = '背景图片';
+  bgLabel.textContent = '背景（图 / GIF / 视频）';
   const bgRight = document.createElement('div');
   bgRight.className = 'pathrow';
   const bgPath = document.createElement('span');
@@ -2329,7 +2382,7 @@ function buildPanel() {
     applySettings({ bgImage: res.path });
     bgPath.textContent = basename(res.path);
     bgPath.title = res.path;
-    toast('背景已更新');
+    toast(res.video ? '动态壁纸已更新' : '背景已更新');
   });
 
   const bgClear = document.createElement('button');
@@ -2354,7 +2407,7 @@ function buildPanel() {
   const bgNote = document.createElement('div');
   bgNote.className = 'note';
   bgNote.textContent =
-    '图片会复制一份到 data/ 里，换电脑或升级都不会丢。透明度拉到 100% 就是完全看不见，等于关掉；建议 60~80%，字更清楚。';
+    '支持静态图、GIF 动图和 mp4 / webm 视频壁纸；文件会复制一份到 data/ 里，换电脑或升级都不会丢。透明度拉到 100% 就是完全看不见，等于关掉；建议 60~80%，字更清楚。视频壁纸在收成吸附条时会自动暂停，不占显卡。';
   body.append(bgNote);
 
   /* ------- 行为 ------- */

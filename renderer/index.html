@@ -46,7 +46,7 @@
         <b id="dockClipCount">0</b>
         <i class="dock__cliptitle" id="dockClipTitle">暂无记录</i>
       </span>
-      <!-- 在设置界面收起时，胶囊里换成齿轮 + 开关开启情况 -->
+      <!-- 在设置界面收起时：只留齿轮 + 「设置」两个字，不放统计 -->
       <span class="dock__set" id="dockSet">
         <span class="dock__setico">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
@@ -55,8 +55,7 @@
             <path d="M12 2.6l1.5 2.2 2.6-.6.5 2.6 2.4 1.1-1 2.5 1 2.5-2.4 1.1-.5 2.6-2.6-.6L12 21.4l-1.5-2.2-2.6.6-.5-2.6-2.4-1.1 1-2.5-1-2.5 2.4-1.1.5-2.6 2.6.6z"></path>
           </svg>
         </span>
-        <b id="dockSetCount">0/6</b>
-        <i class="dock__settitle" id="dockSetTitle">组件设置</i>
+        <i class="dock__settitle" id="dockSetTitle">设置</i>
       </span>
       <span class="dock__chev">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
@@ -69,8 +68,10 @@
 
     <!-- 面板的实体表面：展开/收起时它整体位移，.page 只负责里面的排版 -->
     <div class="sheet" id="sheet">
-      <!-- 自定义背景图：压在卡片底色之上、内容之下 -->
-      <div class="sheet__bg" id="sheetBg" aria-hidden="true"></div>
+      <!-- 自定义背景：图片/gif 用 CSS 背景画，mp4/webm 用这层 video 画 -->
+      <div class="sheet__bg" id="sheetBg" aria-hidden="true">
+        <video class="sheet__bgvid" id="sheetBgVid" muted loop playsinline preload="auto" hidden></video>
+      </div>
       <div class="page" id="page">
         <header class="hd">
           <div class="hd__left">
