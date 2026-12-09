@@ -19,7 +19,7 @@ const { clipboard, nativeImage } = require('electron');
 const MAX_CHARS = 20000;
 /* 配置里的条数上限再怎么调也不会超过这个硬顶 */
 const HARD_MAX = 500;
-const POLL_MS = 800;
+const POLL_MS = 900;
 /* 图片：长边上限与原始体积上限 */
 const MAX_IMG_SIDE = 1280;
 const MAX_IMG_BYTES = 24 * 1024 * 1024;
@@ -217,8 +217,13 @@ class ClipboardHistory {
   poll() {
     if (!this.enabled) return;
 
+    // 先问一句「剪贴板里现在有哪些格式」，这个查询很便宜；没有图片格式就
+    // 绝不去 readImage()——否则只要剪贴板里躺着一张截图，每轮都要把它整张
+    // 解码一遍再缩到 32px 做指纹，纯属白烧 CPU
+    const hasImageFormat = this.hasImageFormat();
+
     // 先看图片：图片优先，避免同一次复制的文字被记成第二条
-    const img = this.images ? this.readImage() : null;
+    const img = this.images && hasImageFormat ? this.readImage() : null;
     if (img) {
       const fp = this.fingerprintOf(img);
       if (fp && fp !== this.lastImg) {
@@ -234,6 +239,17 @@ class ClipboardHistory {
     if (!text || text === this.lastText) return;
     this.lastText = text;
     this.pushText(text);
+  }
+
+  /* 剪贴板里有没有图片。拿不到格式列表时（少见）就当成有，保持原来的行为 */
+  hasImageFormat() {
+    try {
+      const fmts = clipboard.availableFormats() || [];
+      if (!fmts.length) return true;
+      return fmts.some((f) => /image|bitmap|dib|png|jpe?g|gif|bmp/i.test(String(f)));
+    } catch {
+      return true;
+    }
   }
 
   /* ---------------- 写入历史 ---------------- */

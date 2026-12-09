@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('todoApi', {
   controlNow: (action, aumid, position) =>
     ipcRenderer.invoke('now:control', action, aumid || '', position || 0),
   refreshNow: () => ipcRenderer.invoke('now:refresh'),
+  ensureNow: () => ipcRenderer.invoke('now:ensure'),
 
   /* 剪贴板历史 */
   getClip: () => ipcRenderer.invoke('clip:list'),

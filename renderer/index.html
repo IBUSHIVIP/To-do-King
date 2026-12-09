@@ -221,13 +221,22 @@
         <div class="composer" id="composer" hidden>
           <input id="composerInput" type="text" placeholder="输入待办内容，回车添加" autocomplete="off" spellcheck="false">
           <div class="composer__row">
-            <select class="composer__sel" id="composerGroup" title="加到哪个标题下"></select>
+            <div class="pick" id="composerPick">
+              <button class="composer__sel pick__btn" id="composerGroup" type="button"
+                      aria-haspopup="listbox" aria-expanded="false" title="加到哪个标题下">
+                <span class="pick__txt" id="composerGroupTxt"># 今天</span>
+                <svg class="pick__ico" viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor"
+                     stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1.5 5 5l4-3.5"/></svg>
+              </button>
+              <div class="pick__menu" id="composerGroupMenu" role="listbox" hidden></div>
+            </div>
             <select class="composer__sel composer__lv" id="composerLevel" title="新标题级别" hidden>
-              <option value="1"># 一级</option>
-              <option value="2" selected>## 二级</option>
-              <option value="3">### 三级</option>
+              <option value="1">#</option>
+              <option value="2" selected>##</option>
+              <option value="3">###</option>
             </select>
             <input class="composer__new" id="composerNewTitle" type="text" placeholder="新标题名称" autocomplete="off" spellcheck="false" hidden>
+            <button class="composer__cancel" id="composerCancel" type="button">取消</button>
             <button class="composer__ok" id="composerOk" type="button">添加</button>
           </div>
           <span class="composer__hint">Enter 添加 · Esc 取消</span>

@@ -326,6 +326,9 @@ function metrics(mode) {
 const SWAP_MS = 560;
 // 调试用：TK_SLOW=5 把切换动画放慢 5 倍，方便逐帧看（同时回传给渲染层当 --swap-dur）
 const SWAP_SLOW = Number(process.env.TK_SLOW) || 1;
+// 调试用：TK_NO_ANIM=1 关掉切换动画（形态切换仍然改窗口尺寸），
+// 用来把「Windows 重排透明窗口」和「渲染层演动画」两块开销分开量
+const NO_SWAP_ANIM = process.env.TK_NO_ANIM === '1';
 const swapDur = () => Math.round(SWAP_MS * SWAP_SLOW);
 
 function swapTo(mode, animate) {
@@ -348,6 +351,7 @@ function swapTo(mode, animate) {
     state.swapTimer = setTimeout(() => {
       state.swapTimer = null;
       state.animating = false;
+      healOnce();          // 动画刚停，补一次精确校正
     }, ms);
   } else {
     // 动画期间窗口保持大尺寸，否则面板会被窗口边缘切掉
@@ -356,6 +360,7 @@ function swapTo(mode, animate) {
       if (!win || win.isDestroyed()) return;
       win.setBounds(target);
       state.animating = false;
+      healOnce();
     }, ms);
   }
 }
@@ -367,7 +372,7 @@ function applyMode(mode, opts) {
     return;
   }
   // 形态没变（换分辨率、调缩放、改设置后的重排）不需要演交替动画，直接对齐尺寸
-  const animate = options.animate !== false && state.mode !== mode;
+  const animate = options.animate !== false && state.mode !== mode && !NO_SWAP_ANIM;
   state.mode = mode;
   if (mode === 'dock') state.hoverEntered = false;
   const m = metrics(mode);
@@ -425,9 +430,20 @@ function collapseNow() {
    （窗口每 10ms 改一次尺寸，Chromium 的命中测试会漏事件），
    所以形态不再由 DOM 事件决定，改成主进程每 100ms 看一次真实光标。 */
 function startHoverWatch() {
+  /* 光标坐标缓存：40ms 一次轮询里，绝大多数时刻鼠标根本没动（比如在写代码、
+     在看视频），这时候 getBounds + 命中测试全是白跑，直接退出即可。
+     注意不能无脑跳过——「悬停 60ms 才展开」「移出 100ms 才收起」这两个计时
+     依赖每一帧都进来，所以 hoverInAt / outSince 还在计时、或者正在演动画时，
+     必须照常跑完整个判定。 */
+  let lastX = -1e9;
+  let lastY = -1e9;
   setInterval(() => {
     if (!win || win.isDestroyed() || state.isQuitting) return;
     const pt = screen.getCursorScreenPoint();
+    const moved = pt.x !== lastX || pt.y !== lastY;
+    if (!moved && !state.animating && !state.hoverInAt && !state.outSince) return;
+    lastX = pt.x;
+    lastY = pt.y;
     // 顶部那圈透明余量（PADT）不算「碰上了」：否则鼠标贴到屏幕顶边、在别的软件
     // 标签栏上划过去时也会被判定为悬停在卡片上，面板自己弹出来
     const b = win.getBounds();
@@ -504,6 +520,10 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
+      /* 这里保持 false：实测开着后台降频反而更费——窗口收成小条再展开时，
+         Chromium 得把整块画面重新栅格化一遍，单次动效 CPU 从 830ms 涨到 1240ms。
+         真正的后台省电放在「收进托盘」那一刻（见 win.on('hide')），
+         那时没有动画、也没人看得见 */
       backgroundThrottling: false
     }
   });
@@ -532,6 +552,15 @@ function createWindow() {
     win = null;
   });
 
+  /* 收进托盘（win:hide）时这一帧根本没人看，这时候才让 Chromium 降频省电；
+     重新显示立刻解除，免得回来第一帧要重栅格化、动效发涩 */
+  win.on('hide', () => {
+    try { win.webContents.setBackgroundThrottling(true); } catch { /* 忽略 */ }
+  });
+  win.on('show', () => {
+    try { win.webContents.setBackgroundThrottling(false); } catch { /* 忽略 */ }
+  });
+
   win.webContents.on('render-process-gone', (_e, d) => {
     console.error('[renderer gone]', d);
     if (state.isQuitting || !win || win.isDestroyed()) return;
@@ -554,13 +583,32 @@ function createWindow() {
 
 /* ---------------- 正在播放 ---------------- */
 
+const NOW_IDLE_MS = Number(process.env.TK_NOW_IDLE) || 10 * 60 * 1000;   // 十分钟没有任何媒体会话就让监听进程休眠（TK_NOW_IDLE 可调小，调试用）
+
 function startNowPlaying() {
   nowPlaying = new NowPlaying({
     scriptPath: path.join(SCRIPT_DIR, 'now-playing.ps1'),
     controlPath: path.join(SCRIPT_DIR, 'now-control.ps1'),
-    onUpdate: (data) => send('ui:now', data)
+    onUpdate: (data) => {
+      // 只要还看得到会话（不管在放还是暂停），就认为“有人在用媒体”
+      if (data && Number(data.count) > 0) state.nowSessionAt = Date.now();
+      send('ui:now', data);
+    }
   });
+  state.nowSessionAt = Date.now();
   nowPlaying.start();
+
+  /* 空闲休眠：这个监听是一个常驻 PowerShell，自己就占 70MB 左右。
+     十分钟没见到任何媒体会话、音乐页也没人在看，就让它退出；
+     重新打开音乐页 / 点刷新 / 在播放控制里操作时由 now:ensure 叫醒
+     （渲染层会先用主进程缓存的那一份画出来，不会白屏）。 */
+  setInterval(() => {
+    if (!nowPlaying || !nowPlaying.isRunning()) return;
+    if (Date.now() < (state.nowWarmUntil || 0)) return;
+    if (Date.now() - (state.nowSessionAt || 0) < NOW_IDLE_MS) return;
+    nowPlaying.stop();
+    state.nowSessionAt = 0;
+  }, 60 * 1000);
 }
 
 /* ---------------- 剪贴板历史 ---------------- */
@@ -578,29 +626,33 @@ function startClipboard() {
 
 /* 兜底：窗口尺寸被外力改乱（DPI 切换、休眠唤醒、动画被打断）时，
    静默对齐回当前形态，避免出现“胶囊被拉成大椭圆”这种残留 */
+function healOnce() {
+  if (!win || win.isDestroyed() || state.animating) return;
+  const want = metrics(state.mode).bounds;
+  const cur = win.getBounds();
+  const off =
+    Math.abs(cur.width - want.width) > 1 || Math.abs(cur.height - want.height) > 1 ||
+    Math.abs(cur.x - want.x) > 1 || Math.abs(cur.y - want.y) > 1;
+  if (!off) return;
+  win.setBounds(want);
+  const m = metrics(state.mode);
+  send('ui:mode', {
+    mode: state.mode,
+    zoom: m.zoom,
+    padx: m.padx,
+    padt: m.padt,
+    padb: m.padb,
+    openH: m.openH,
+    animate: false,
+    swapMs: swapDur(),
+    seq: state.seq
+  });
+}
+
+/* 平时低频扫（2.5s）就够：真正可能改乱的时机（换 DPI、唤醒、动画被打断）
+   都会在发生时各补一次精确校正，所以不用高频常驻 */
 function startHealWatch() {
-  setInterval(() => {
-    if (!win || win.isDestroyed() || state.animating) return;
-    const want = metrics(state.mode).bounds;
-    const cur = win.getBounds();
-    const off =
-      Math.abs(cur.width - want.width) > 1 || Math.abs(cur.height - want.height) > 1 ||
-      Math.abs(cur.x - want.x) > 1 || Math.abs(cur.y - want.y) > 1;
-    if (!off) return;
-    win.setBounds(want);
-    const m = metrics(state.mode);
-    send('ui:mode', {
-      mode: state.mode,
-      zoom: m.zoom,
-      padx: m.padx,
-      padt: m.padt,
-      padb: m.padb,
-      openH: m.openH,
-      animate: false,
-      swapMs: swapDur(),
-      seq: state.seq
-    });
-  }, 1200);
+  setInterval(healOnce, 2500);
 }
 
 /* 兜底二：置顶会「静默失效」。
@@ -614,16 +666,21 @@ function assertTop() {
   if (!state.settings || !state.settings.alwaysOnTop) return;
   if (!win.isVisible()) return;
   try {
+    // setAlwaysOnTop 只管把 WS_EX_TOPMOST 样式补回来，代价很低
     win.setAlwaysOnTop(true, 'floating');
-    win.moveTop();
+    // moveTop 会真的插一次 z 序，没必要每次都给：面板展开时（看得见内容）
+    // 每次都抬，收成小条时每 4 次（约 32 秒）抬一次就够，
+    // 真掉下去的场景（全屏程序退出、RDP 重连、唤醒…）本来就有单独的即时补正
+    state.topTick = (state.topTick || 0) + 1;
+    if (state.mode === 'open' || state.topTick % 4 === 0) win.moveTop();
   } catch (err) {
     console.error('[topmost]', err);
   }
 }
 
 function startTopWatch() {
-  // 3s 一次：够快能纠正「掉下去了」，又不至于频繁改 z 序
-  setInterval(assertTop, 3000);
+  // 8s 一次：外部摘掉置顶后最多 8s 内补回，z 序操作比原来少 8 倍
+  setInterval(assertTop, 8000);
 }
 
 /* ---------------- 自动更新 ----------------
@@ -1220,6 +1277,16 @@ function registerIpc() {
 
   ipcMain.handle('now:get', () => (nowPlaying ? nowPlaying.get() : null));
 
+  /* 音乐页一打开就叫一声：万一监听进程空闲休眠了，这里立刻叫醒，
+     两分钟内不因“没会话”再睡回去（够用户翻页、听完一首） */
+  ipcMain.handle('now:ensure', () => {
+    if (!nowPlaying) return null;
+    state.nowWarmUntil = Date.now() + 120 * 1000;
+    state.nowSessionAt = Date.now();
+    nowPlaying.ensure();
+    return nowPlaying.get();
+  });
+
   /* ---------------- 剪贴板历史 ---------------- */
 
   ipcMain.handle('clip:list', () => (clipHistory ? clipHistory.snapshot() : { items: [], count: 0 }));
@@ -1263,6 +1330,9 @@ function registerIpc() {
 
   ipcMain.handle('now:refresh', async () => {
     if (!nowPlaying) return null;
+    state.nowWarmUntil = Date.now() + 120 * 1000;
+    state.nowSessionAt = Date.now();
+    nowPlaying.ensure();
     await nowPlaying.reconnect();
     return nowPlaying.get();
   });

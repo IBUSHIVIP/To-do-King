@@ -34,6 +34,10 @@ const els = {
   composer: $('composer'),
   composerInput: $('composerInput'),
   composerGroup: $('composerGroup'),
+  composerGroupTxt: $('composerGroupTxt'),
+  composerGroupMenu: $('composerGroupMenu'),
+  composerPick: $('composerPick'),
+  composerCancel: $('composerCancel'),
   composerLevel: $('composerLevel'),
   composerNewTitle: $('composerNewTitle'),
   composerOk: $('composerOk'),
@@ -111,6 +115,7 @@ const state = {
   clipSig: '',
   panelOpen: false,
   composerOpen: false,
+  composerGroup: '__new__',   // 当前选中的标题：行号字符串，或 '__new__'
   autoStart: false,
   hover: false,
   pointerY: null,
@@ -929,6 +934,18 @@ function setTab(tab) {
   els.viewTodo.hidden = state.tab !== 'todo';
   els.viewMusic.hidden = state.tab !== 'music';
   els.viewClip.hidden = state.tab !== 'clip';
+  // 音乐监听进程没人用时会自己休眠（省 70MB），点进音乐页就把它叫醒；
+  // 拿回来的是主进程缓存的那一份，先画上，真数据几百毫秒后补
+  if (state.tab === 'music' && api.ensureNow) {
+    api.ensureNow().then((n) => {
+      if (n) {
+        state.now = n;
+        state.nowAt = Date.now();
+      }
+      renderMusic();
+      renderHeader();
+    }).catch(() => {});
+  }
   render();
   renderClip();
   renderHeader();
@@ -1165,6 +1182,9 @@ function beginEdit(el, line, kind) {
     el.classList.remove('is-editing');
     state.editing = null;
     syncBusy();
+    /* 退出编辑就把焦点摘掉：留着焦点会在正文上留一圈系统焦点描边
+       （Windows 的焦点环跟着强调色走，这台机器是土黄色，看着像多出一条黄边） */
+    if (document.activeElement === el) el.blur();
     if (!save) {
       el.innerHTML = info.old;
       return;
@@ -1626,44 +1646,94 @@ els.musicRefresh.addEventListener('click', async () => {
   }
 });
 
-/* 新建待办时的标题选择：按级别排序，尾巴上挂一个「新建标题」 */
-function fillComposerGroups(preferNew) {
+/* 新建待办时的标题选择：按级别排序，尾巴上挂一个「新建标题」
+   用窗口内自绘的下拉，不用原生 <select>——原生弹层在无边框透明窗口里
+   会掉到窗口下方、被贴边裁掉或压不到最上层，表现就是「点了选不动」。 */
+function composerGroupItems() {
   const secs = (state.sections || [])
     .filter((s) => s.line >= 0)
     .slice()
     .sort((a, b) => (a.level || 9) - (b.level || 9) || a.line - b.line);
+  const items = secs.map((s) => ({
+    value: String(s.line),
+    level: s.level || 1,
+    text: s.text || '未命名'
+  }));
+  items.push({ value: '__new__', level: 0, text: '新建标题' });
+  return items;
+}
 
-  const opts = secs.map((s) => {
-    const lv = '#'.repeat(s.level || 1);
-    return `<option value="${s.line}">${MD.escapeHTML(lv + ' ' + (s.text || '未命名'))}</option>`;
-  });
-  opts.push('<option value="__new__">＋ 新建标题</option>');
-  els.composerGroup.innerHTML = opts.join('');
+function fillComposerGroups(preferNew) {
+  const items = composerGroupItems();
+  const secs = items.filter((it) => it.value !== '__new__');
+
+  els.composerGroupMenu.innerHTML = items
+    .map((it) => {
+      const badge = it.level ? `<span class="pick__lv">${it.level}</span>` : '<span class="pick__lv pick__lv--new">＋</span>';
+      return `<div class="pick__item" role="option" data-val="${it.value}">${badge}<span class="pick__itxt">${MD.escapeHTML(it.text)}</span></div>`;
+    })
+    .join('');
 
   if (preferNew || !secs.length) {
-    els.composerGroup.value = '__new__';
-  } else if (state.group !== null && secs.some((s) => s.line === state.group)) {
-    els.composerGroup.value = String(state.group);
+    state.composerGroup = '__new__';
+  } else if (state.group !== null && secs.some((it) => it.value === String(state.group))) {
+    state.composerGroup = String(state.group);
   } else {
-    els.composerGroup.value = String(secs[0].line);
+    state.composerGroup = secs[0].value;
   }
   els.composerNewTitle.value = '';
+  paintComposerPick();
   syncComposerMode();
 }
 
+/* 把当前选中项画到按钮上 + 更新菜单里的高亮 */
+function paintComposerPick() {
+  const items = composerGroupItems();
+  const cur = items.find((it) => it.value === state.composerGroup) || items[0];
+  if (!cur) return;
+  state.composerGroup = cur.value;
+  els.composerGroupTxt.textContent = cur.level ? `${'#'.repeat(cur.level)} ${cur.text}` : '新标题';
+  els.composerGroupTxt.classList.toggle('is-new', !cur.level);
+  els.composerGroupMenu.querySelectorAll('.pick__item').forEach((el) => {
+    el.classList.toggle('is-on', el.dataset.val === cur.value);
+  });
+}
+
+function setComposerGroup(v) {
+  state.composerGroup = String(v);
+  paintComposerPick();
+  syncComposerMode();
+}
+
+function composerMenuOpen() {
+  return !els.composerGroupMenu.hidden;
+}
+
+function openComposerMenu(open) {
+  const want = open === undefined ? !composerMenuOpen() : !!open;
+  els.composerGroupMenu.hidden = !want;
+  els.composerPick.classList.toggle('is-open', want);
+  els.composerGroup.setAttribute('aria-expanded', String(want));
+  if (want) {
+    const on = els.composerGroupMenu.querySelector('.pick__item.is-on');
+    if (on) on.scrollIntoView({ block: 'nearest' });
+    const first = els.composerGroupMenu.querySelector('.pick__item.is-on') || els.composerGroupMenu.firstElementChild;
+    if (first) first.classList.add('is-cursor');
+  }
+}
+
 function syncComposerMode() {
-  const isNew = els.composerGroup.value === '__new__';
+  const isNew = state.composerGroup === '__new__';
   els.composerLevel.hidden = !isNew;
   els.composerNewTitle.hidden = !isNew;
   if (isNew) requestAnimationFrame(() => els.composerNewTitle.focus());
 }
 
 function composerTarget() {
-  const v = els.composerGroup.value;
-  if (v === '__new__') {
+  if (state.composerGroup === '__new__') {
     return { kind: 'new', level: Number(els.composerLevel.value) || 2, title: els.composerNewTitle.value };
   }
-  return { line: Number(v) };
+  return { line: Number(state.composerGroup) };
 }
 
 function submitComposer() {
@@ -1687,16 +1757,20 @@ function openComposer(opts) {
   els.composer.hidden = false;
   els.composerInput.value = '';
   state.composerOpen = true;
+  openComposerMenu(false);
   fillComposerGroups(preferNew);
   syncBusy();
   if (!preferNew) requestAnimationFrame(() => els.composerInput.focus());
 }
 
 function closeComposer() {
+  openComposerMenu(false);
   els.composer.hidden = true;
   els.composerInput.value = '';
   els.composerNewTitle.value = '';
   state.composerOpen = false;
+  // 收起后把焦点从输入框上摘掉，否则 Esc 之后会留一圈焦点描边
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   syncBusy();
 }
 
@@ -1704,6 +1778,7 @@ els.composerInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     submitComposer();
   } else if (e.key === 'Escape') {
+    e.stopPropagation();
     closeComposer();
   }
 });
@@ -1713,12 +1788,74 @@ els.composerNewTitle.addEventListener('keydown', (e) => {
     e.preventDefault();
     els.composerInput.focus();
   } else if (e.key === 'Escape') {
+    e.stopPropagation();
     closeComposer();
   }
 });
 
-els.composerGroup.addEventListener('change', syncComposerMode);
+/* 标题下拉：点按钮开合，点条目选择，方向键移动，Esc/外点关闭 */
+els.composerGroup.addEventListener('click', (e) => {
+  e.preventDefault();
+  openComposerMenu();
+});
+
+els.composerGroup.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    openComposerMenu(true);
+    movePickCursor(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter' && composerMenuOpen()) {
+    e.preventDefault();
+    const cur = els.composerGroupMenu.querySelector('.pick__item.is-cursor');
+    if (cur) {
+      setComposerGroup(cur.dataset.val);
+      openComposerMenu(false);
+      if (state.composerGroup === '__new__') els.composerNewTitle.focus();
+      else els.composerInput.focus();
+    }
+  } else if (e.key === 'Escape') {
+    e.stopPropagation();
+    openComposerMenu(false);
+    els.composerInput.focus();
+  }
+});
+
+function movePickCursor(step) {
+  const list = [...els.composerGroupMenu.querySelectorAll('.pick__item')];
+  if (!list.length) return;
+  let i = list.findIndex((el) => el.classList.contains('is-cursor'));
+  if (i < 0) i = list.findIndex((el) => el.classList.contains('is-on'));
+  list.forEach((el) => el.classList.remove('is-cursor'));
+  i = (i + step + list.length) % list.length;
+  list[i].classList.add('is-cursor');
+  list[i].scrollIntoView({ block: 'nearest' });
+}
+
+els.composerGroupMenu.addEventListener('click', (e) => {
+  const item = e.target.closest('.pick__item');
+  if (!item) return;
+  setComposerGroup(item.dataset.val);
+  openComposerMenu(false);
+  if (state.composerGroup === '__new__') els.composerNewTitle.focus();
+  else els.composerInput.focus();
+});
+
+els.composerGroupMenu.addEventListener('mousemove', (e) => {
+  const item = e.target.closest('.pick__item');
+  if (!item) return;
+  els.composerGroupMenu.querySelectorAll('.pick__item').forEach((el) => el.classList.remove('is-cursor'));
+  item.classList.add('is-cursor');
+});
+
 els.composerOk.addEventListener('click', submitComposer);
+els.composerCancel.addEventListener('click', closeComposer);
+
+/* 点面板别处收起下拉 */
+document.addEventListener('pointerdown', (e) => {
+  if (!composerMenuOpen()) return;
+  if (els.composerPick.contains(e.target)) return;
+  openComposerMenu(false);
+}, true);
 
 /* 标题筛选栏 */
 els.groupBar.addEventListener('click', (e) => {

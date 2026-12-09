@@ -204,6 +204,23 @@ class NowPlaying {
     this.watchdog = null;
     this.killProc();
   }
+
+  /* 监听进程在不在。这个 PowerShell 常驻要 70MB 上下，
+     所以没人听歌的时候会主动让它退出，靠 ensure() 再叫醒 */
+  isRunning() {
+    return !!this.proc;
+  }
+
+  /* 按需拉起：已经在跑就什么都不做，空闲退出过就重新起 */
+  ensure() {
+    if (process.platform !== 'win32') return;
+    this.stopped = false;
+    if (this.proc) return;
+    clearTimeout(this.retry);
+    this.retry = null;
+    this.startWatchdog();
+    this.spawnWatcher();
+  }
 }
 
 module.exports = { NowPlaying };
