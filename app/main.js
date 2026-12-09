@@ -688,6 +688,8 @@ function startTopWatch() {
    用户点「下载」把安装包拉到临时目录，点「安装并重启」再起安装程序。
    这样绿色版、安装版都能用同一套逻辑（绿色版只提示去 Releases 下载）。 */
 const REPO_SLUG = 'IBUSHIVIP/To-do-King';
+const GH_HOME = `https://github.com/${REPO_SLUG}`;
+const API_HOME = `https://api.github.com/repos/${REPO_SLUG}`;
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;   // 自动检查间隔 6 小时
 
 const upd = {
@@ -710,7 +712,8 @@ let updPushAt = 0;
 const IS_PORTABLE = !!PORTABLE_DIR;
 
 function canUpdate() {
-  return app.isPackaged;
+  /* TK_UPD_TEST=1 让开发态也能真的走一遍检查流程，方便验证更新逻辑（不影响正常使用） */
+  return app.isPackaged || process.env.TK_UPD_TEST === '1';
 }
 
 function pushUpdate(force) {
@@ -720,37 +723,143 @@ function pushUpdate(force) {
   send('ui:update', Object.assign({}, upd, { supported: canUpdate() }));
 }
 
-function httpJson(url, hop) {
-  const depth = hop || 0;
+/* 一次底层请求，返回状态码 / 头 / 正文，不自动抛错，交给调用方判断。
+   follow=false 时停在第一个 3xx，用来读 Location（不需要跟到下载站）。 */
+function fetchRaw(url, opt) {
+  const o = opt || {};
+  const method = o.method || 'GET';
+  const follow = o.follow !== false;
+  const hop = o.hop || 0;
+  const headers = Object.assign({ 'User-Agent': 'To-do-King-Updater' }, o.headers || {});
   return new Promise((resolve, reject) => {
-    const req = https.get(url, {
-      headers: { 'User-Agent': 'To-do-King-Updater', Accept: 'application/vnd.github+json' },
-      timeout: 15000
-    }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && depth < 4) {
+    const req = https.request(url, { method, headers, timeout: o.timeout || 15000 }, (res) => {
+      const loc = res.headers.location;
+      if (follow && res.statusCode >= 300 && res.statusCode < 400 && loc && hop < 5) {
         res.resume();
-        httpJson(res.headers.location, depth + 1).then(resolve, reject);
-        return;
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        reject(new Error(`HTTP ${res.statusCode}`));
+        let next = loc;
+        try { next = new URL(loc, url).href; } catch (err) { /* 保持原样 */ }
+        fetchRaw(next, Object.assign({}, o, { hop: hop + 1 })).then(resolve, reject);
         return;
       }
       let buf = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { buf += c; });
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(buf));
-        } catch (err) {
-          reject(new Error('返回内容不是 JSON'));
-        }
-      });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, location: loc, body: buf }));
     });
     req.on('timeout', () => req.destroy(new Error('请求超时')));
     req.on('error', reject);
+    req.end();
   });
+}
+
+/* GitHub 的 403 九成是未认证接口限流（60 次/小时/IP，走运营商 NAT 或共用代理时被人一起用光），
+   把复位时间和接口原话翻出来，别再只丢一句 HTTP 403 给用户。 */
+function rateHint(headers) {
+  const h = headers || {};
+  const remain = h['x-ratelimit-remaining'];
+  const reset = Number(h['x-ratelimit-reset']);
+  if (String(remain) === '0' && reset > 0) {
+    const min = Math.max(1, Math.ceil((reset * 1000 - Date.now()) / 60000));
+    return `GitHub 接口限流（60 次/小时），约 ${min} 分钟后自动恢复`;
+  }
+  return '';
+}
+
+function ghMessage(body) {
+  try {
+    const j = JSON.parse(body);
+    return String(j.message || '').slice(0, 120);
+  } catch (err) {
+    return '';
+  }
+}
+
+/* 方案 A：读 Release 里的 latest.yml（electron-builder 生成的清单，不含接口限流，
+   还带 version 和文件名）。发布时把这个文件一起传上去就能用，没传就返回 404，往下走方案 B。 */
+async function readLatestYml() {
+  const r = await fetchRaw(`${GH_HOME}/releases/latest/download/latest.yml`);
+  if (r.status !== 200) throw new Error(`latest.yml 不可用（HTTP ${r.status}）`);
+  const ver = (r.body.match(/^version:\s*['"]?([0-9][0-9.]*)/m) || [])[1];
+  const path = (r.body.match(/^path:\s*['"]?([^'"\r\n]+)/m) || [])[1]
+    || (r.body.match(/^\s*-\s*url:\s*['"]?([^'"\r\n]+)/m) || [])[1];
+  if (!ver || !path) throw new Error('latest.yml 内容不认识');
+  const name = path.trim();
+  const hit = await findAssetFile(`${GH_HOME}/releases/latest/download`, name);
+  return {
+    version: ver,
+    assetName: hit ? hit.name : name,
+    assetUrl: hit ? hit.url : '',
+    pageUrl: `${GH_HOME}/releases`
+  };
+}
+
+/* GitHub 上传附件会把名字里的空格换成点（To-do King Setup 1.7.1.exe → To-do.King-Setup-1.7.1.exe），
+   两种写法都试一遍，用 HEAD 探活，命中就是能下的地址。 */
+async function findAssetFile(baseUrl, name) {
+  const cands = [name, name.replace(/\s+/g, '.')].filter((v, i, a) => v && a.indexOf(v) === i);
+  for (const c of cands) {
+    const url = `${baseUrl}/${encodeURIComponent(c)}`;
+    try {
+      const r = await fetchRaw(url, { method: 'HEAD', follow: false, timeout: 12000 });
+      if (r.status === 302 || r.status === 200) return { name: c, url };
+    } catch (err) { /* 换下一个候选名 */ }
+  }
+  return null;
+}
+
+/* 方案 B：不碰 api.github.com，只发一个请求给 releases/latest，
+   从 302 的 Location 里抠出 v1.7.1 这样的标签，再按命名规则拼附件地址。
+   github.com 网页本身没有 60 次/小时的限制，这是现在的首选路径。 */
+async function readLatestByRedirect() {
+  const r = await fetchRaw(`${GH_HOME}/releases/latest`, { follow: false });
+  const loc = String(r.location || '');
+  const tag = (loc.match(/\/tag\/([^\s/?#]+)/) || [])[1];
+  if (!tag) throw new Error('没能从发布页拿到最新版本号');
+  const version = tag.replace(/^v/i, '');
+  const prod = String(app.getName() || 'To-do King');
+  const base = `${GH_HOME}/releases/download/${encodeURIComponent(tag)}`;
+  const names = [
+    `${prod} Setup ${version}.exe`,
+    `${prod}-Setup-${version}.exe`,
+    `To-do King Setup ${version}.exe`,
+    `To-do.King-Setup-${version}.exe`,
+    `${prod}-${version}-portable.exe`,
+    `To-do.King-${version}-portable.exe`
+  ];
+  let hit = null;
+  for (const n of names) {
+    hit = await findAssetFile(base, n);
+    if (hit) break;
+  }
+  return {
+    version,
+    assetName: hit ? hit.name : '',
+    assetUrl: hit ? hit.url : '',
+    pageUrl: `${GH_HOME}/releases/tag/${encodeURIComponent(tag)}`
+  };
+}
+
+/* 方案 C：兜底的 GitHub API，把限流和错误原话带出来。 */
+async function readLatestByApi() {
+  const r = await fetchRaw(`${API_HOME}/releases/latest`, {
+    headers: { Accept: 'application/vnd.github+json' }
+  });
+  if (r.status !== 200) {
+    const hint = rateHint(r.headers);
+    const msg = ghMessage(r.body);
+    throw new Error(hint || msg || `HTTP ${r.status}`);
+  }
+  const rel = JSON.parse(r.body);
+  const tag = String(rel.tag_name || '');
+  const assets = Array.isArray(rel.assets) ? rel.assets : [];
+  const exe = assets.find((a) => /setup[-.\s]?\d+\.\d+\.\d+\.exe$/i.test(String(a.name || '')))
+    || assets.find((a) => /\.exe$/i.test(String(a.name || '')));
+  return {
+    version: tag.replace(/^v/i, ''),
+    assetName: exe ? String(exe.name || '') : '',
+    assetUrl: exe ? String(exe.browser_download_url || '') : '',
+    pageUrl: rel.html_url || ''
+  };
 }
 
 function verNum(v) {
@@ -779,26 +888,49 @@ async function checkUpdate() {
   upd.state = 'checking';
   upd.error = '';
   pushUpdate(true);
-  try {
-    const rel = await httpJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
-    const tag = String(rel.tag_name || '');
-    const assets = Array.isArray(rel.assets) ? rel.assets : [];
-    // GitHub 会把附件名里的空格换成点：To-do King-Setup-1.6.0.exe → To-do.King-Setup-1.6.0.exe
-    const exe = assets.find((a) => /setup[-.\s]?\d+\.\d+\.\d+\.exe$/i.test(String(a.name || '')));
-    upd.version = tag.replace(/^v/i, '');
-    upd.pageUrl = rel.html_url || '';
-    if (exe && isNewer(tag, app.getVersion())) {
-      upd.state = 'available';
-      upd.assetUrl = exe.browser_download_url || '';
-      upd.assetName = String(exe.name || `To-do-King-${upd.version}.exe`);
-      upd.percent = 0;
-    } else {
-      upd.state = 'none';
-      upd.assetUrl = '';
+
+  /* 三条路依次试，谁先答复用谁：发布清单 → 发布页跳转 → GitHub 接口。
+     以前只有接口一条路，撞上限流就整个检查失败，看着像「不能更新」。 */
+  const tiers = [
+    ['yml', readLatestYml],
+    ['redirect', readLatestByRedirect],
+    ['api', readLatestByApi]
+  ];
+  let got = null;
+  const errs = [];
+  for (const [name, fn] of tiers) {
+    try {
+      got = await fn();
+      if (got && got.version) break;
+      got = null;
+    } catch (err) {
+      errs.push({ name, msg: String((err && err.message) || err) });
     }
-  } catch (err) {
+  }
+
+  if (!got) {
     upd.state = 'error';
-    upd.error = String((err && err.message) || err);
+    // 优先报接口那条的原因（最具体：限流会带恢复时间），否则报第一条
+    const apiErr = errs.find((e) => e.name === 'api');
+    upd.error = (apiErr && apiErr.msg) || (errs[0] && errs[0].msg) || '网络不可用';
+    upd.at = Date.now();
+    pushUpdate(true);
+    return Object.assign({}, upd, { supported: canUpdate() });
+  }
+
+  upd.version = got.version;
+  upd.pageUrl = got.pageUrl || `${GH_HOME}/releases`;
+  if (isNewer(got.version, app.getVersion())) {
+    /* 有新版本但没解析到 exe（比如这次只传了绿色版、或者命名变了）：
+       仍然告诉用户有新版，前端会把它引导到发布页手动下 */
+    upd.state = 'available';
+    upd.assetUrl = got.assetUrl || '';
+    upd.assetName = got.assetName || '';
+    upd.percent = 0;
+  } else {
+    upd.state = 'none';
+    upd.assetUrl = '';
+    upd.assetName = '';
   }
   upd.at = Date.now();
   pushUpdate(true);

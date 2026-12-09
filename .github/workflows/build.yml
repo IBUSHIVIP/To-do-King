@@ -83,12 +83,16 @@ jobs:
           name: To-do-King-${{ steps.v.outputs.version }}
           path: |
             dist/*.exe
+            dist/latest.yml
           retention-days: 30
 
       - name: 发布到 Releases（只有推 v* 标签时才执行）
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          # latest.yml 是 electron-builder 生成的版本清单，软件内的更新检查优先读它：
+          # 只用 github.com 的静态地址，不碰 api.github.com，所以不会被 60 次/小时的接口限流卡住
           files: |
             dist/*.exe
+            dist/latest.yml
           generate_release_notes: true

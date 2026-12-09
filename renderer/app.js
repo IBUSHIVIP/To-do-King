@@ -2510,6 +2510,10 @@ function buildPanel() {
       return;
     }
     if (cur.state === 'available') {
+      if (!cur.assetUrl) {
+        api.openReleases();
+        return;
+      }
       state.update = Object.assign({}, cur, { state: 'downloading', percent: 0 });
       paintUpdate();
       state.update = await api.downloadUpdate();
@@ -2555,8 +2559,13 @@ function paintUpdate() {
       btn.textContent = '再查一次';
       break;
     case 'available':
-      st.textContent = `发现新版本 v${u.version}，可以先下载，装不装由你决定。`;
-      btn.textContent = `下载 v${u.version}`;
+      if (!u.assetUrl) {
+        st.textContent = `发现新版本 v${u.version}，但没取到安装包地址，点右边去发布页手动下载。`;
+        btn.textContent = '去发布页';
+      } else {
+        st.textContent = `发现新版本 v${u.version}，可以先下载，装不装由你决定。`;
+        btn.textContent = `下载 v${u.version}`;
+      }
       break;
     case 'downloading':
       st.textContent = `正在下载安装包 ${u.percent || 0}%…`;
