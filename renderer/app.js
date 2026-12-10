@@ -38,6 +38,12 @@ const els = {
   composerGroupMenu: $('composerGroupMenu'),
   composerPick: $('composerPick'),
   composerCancel: $('composerCancel'),
+  composerRemind: $('composerRemind'),
+  composerTime: $('composerTime'),
+  remindPop: $('remindPop'),
+  remindGrid: $('remindGrid'),
+  remindInput: $('remindInput'),
+  remindOk: $('remindOk'),
   composerLevel: $('composerLevel'),
   composerNewTitle: $('composerNewTitle'),
   composerOk: $('composerOk'),
@@ -156,7 +162,7 @@ const holds = new Map();   // reason -> 过期时间戳
 let holdTick = 0;
 
 function syncBusy() {
-  api.setBusy(!!state.composerOpen || !!state.editing || !!state.dragBusy || holds.size > 0);
+  api.setBusy(!!state.composerOpen || !!state.editing || !!state.dragBusy || !!state.dragRow || holds.size > 0);
 }
 
 function holdBusy(reason, ms) {
@@ -1033,7 +1039,7 @@ function buildList(nodes, skipGroupLine, active) {
       case 'task': {
         const color = n.color || 'var(--accent)';
         out.push(
-          `<div class="row${n.done ? ' done' : ''}" data-line="${n.line}" title="${escapeAttr(stripTags(n.html))}">
+          `<div class="row${n.done ? ' done' : ''}" data-line="${n.line}" draggable="true" title="${escapeAttr(stripTags(n.html))}">
              <button class="row__ring" data-act="toggle" style="--ring:${color}" aria-label="切换完成状态"></button>
              <div class="row__main"><span class="row__title">${n.html}</span></div>
              ${n.time ? `<span class="row__time">${n.time}</span>` : ''}
@@ -1300,14 +1306,17 @@ function applyEdit(info, next) {
   toast(info.kind === 'time' ? '时间已更新' : '已保存修改');
 }
 
-function addTask(text, target) {
+function addTask(text, target, time) {
   const value = String(text || '').trim();
   if (!value) return null;
+  /* 提醒时间跟行尾的 HH:MM 是同一个字段，写进去就能在列表右侧看到 */
+  const stamp = normHM(time);
+  const item = stamp ? `- [ ] ${value} ${stamp}` : `- [ ] ${value}`;
 
   const arr = lines();
   if (!arr.length || (arr.length === 1 && !arr[0].trim())) {
     state.group = 0;
-    return commit(['# 今天', '', `- [ ] ${value}`], 2);
+    return commit(['# 今天', '', item], 2);
   }
 
   // 在文件末尾新建一个标题，并把这条待办放到它下面
@@ -1316,7 +1325,7 @@ function addTask(text, target) {
     const title = String(target.title || '').trim() || '今天';
     while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
     const headLine = arr.length + 1;
-    arr.push('', '#'.repeat(level) + ' ' + title, '', `- [ ] ${value}`);
+    arr.push('', '#'.repeat(level) + ' ' + title, '', item);
     state.group = headLine;
     return commit(arr, headLine + 2);
   }
@@ -1326,7 +1335,7 @@ function addTask(text, target) {
     const sec = (state.sections || []).find((s) => s.line === Number(target.line));
     if (sec) {
       const at = sec.tasks.length ? sec.tasks[sec.tasks.length - 1].line + 1 : sec.line + 1;
-      arr.splice(at, 0, `- [ ] ${value}`);
+      arr.splice(at, 0, item);
       return commit(arr, at);
     }
   }
@@ -1356,8 +1365,92 @@ function addTask(text, target) {
     }
   }
 
-  arr.splice(at, 0, `- [ ] ${value}`);
+  arr.splice(at, 0, item);
   return commit(arr, at);
+}
+
+/* ---------------- 到点提醒 ----------------
+   待办行尾的 HH:MM 就是提醒时间：到那一分钟，卡片自己展开、滚到那一条并闪两下。
+   只在「当前这一分钟」触发，所以关机错过的不会在开机时补一堆；
+   同一天同一条只提醒一次（key 里有日期，重启应用最多多提醒一次，不会刷屏）。 */
+
+const REMIND_TICK = 15000;
+const firedReminders = new Set();
+let remindTimer = 0;
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/* '9:5' / '09:30' / '0930' 之类都收进来，统一成 HH:MM；不合法返回空串 */
+function normHM(v) {
+  const s = String(v || '').trim();
+  const m = s.match(/^(\d{1,2})[:：](\d{1,2})$/) || s.match(/^(\d{1,2})(\d{2})$/);
+  if (!m) return '';
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59) return '';
+  return `${pad2(h)}:${pad2(mi)}`;
+}
+
+function nowHM() {
+  const d = new Date();
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function checkReminders() {
+  if (!state.md || !Array.isArray(state.nodes)) return;
+  if (state.settings && state.settings.remind === false) return;
+  const hm = nowHM();
+  const day = new Date().toDateString();
+  const due = [];
+  state.nodes.forEach((n) => {
+    if (n.kind !== 'task' || n.done) return;
+    if (normHM(n.time) !== hm) return;
+    const key = `${day}|${hm}|${stripTags(n.html) || n.text || n.line}`;
+    if (firedReminders.has(key)) return;
+    firedReminders.add(key);
+    due.push(n);
+  });
+  if (due.length) fireReminder(due);
+}
+
+function fireReminder(due) {
+  const first = due[0];
+  const names = due.map((n) => stripTags(n.html)).join('、');
+  const short = names.length > 28 ? `${names.slice(0, 28)}…` : names;
+  toast(`提醒：${short}`);
+  // 占住 busy，别刚展开就被鼠标移出逻辑收回去了
+  holdBusy('remind', 15000);
+  if (state.tab !== 'todo') setTab('todo');
+  state.group = null;          // 清掉「只看某个标题」，保证那一条在视野里
+  render();
+  api.setMode('open');
+  /* 展开是 560ms 的尺寸动画，等窗口长开了再滚：
+     早滚会按折叠时的高度算位置，滚不到那一行。 */
+  setTimeout(() => {
+    const el = els.list.querySelector(`[data-line="${first.line}"]`);
+    if (!el) return;
+    const sc = el.closest('.scroller');
+    el.classList.add('is-remind');
+    if (sc) {
+      // 滚动条平时是锁着的（overflow:hidden），提醒期间临时放开才能滚
+      sc.classList.add('is-remindview');
+      el.scrollIntoView({ block: 'center' });
+      // 兜底：滚动容器没动就直接按可视区居中算一次
+      const er = el.getBoundingClientRect();
+      const sr = sc.getBoundingClientRect();
+      if (er.top < sr.top || er.bottom > sr.bottom) {
+        sc.scrollTop += er.top - sr.top - (sc.clientHeight - er.height) / 2;
+      }
+      setTimeout(() => sc.classList.remove('is-remindview'), 5200);
+    }
+    setTimeout(() => el.classList.remove('is-remind'), 4600);
+    updateFade();
+  }, 640);
+}
+
+function startRemindWatch() {
+  clearInterval(remindTimer);
+  remindTimer = setInterval(checkReminders, REMIND_TICK);
 }
 
 /* ---------------- 形态切换 ---------------- */
@@ -1526,6 +1619,104 @@ els.list.addEventListener('click', (e) => {
   else if (btn.dataset.act === 'del') removeLine(line);
   else if (btn.dataset.act === 'delgroup') removeHeading(line);
 });
+
+/* ---------------- 拖拽排序：只允许在同一个标题内换位置 ----------------
+   跨标题拖动没意义（那是「搬家」，md 里得连着标题一起动），
+   所以只要落点不在同一段就直接不认，鼠标会显示禁止符号。 */
+
+const rowDrag = { line: -1, section: -1, over: -1, after: false };
+
+function sectionOfTask(line) {
+  return (state.sections || []).find((s) => s.tasks.some((t) => t.line === line)) || null;
+}
+
+function clearDropMarks() {
+  els.list.querySelectorAll('.is-drop-above, .is-drop-below').forEach((el) => {
+    el.classList.remove('is-drop-above', 'is-drop-below');
+  });
+}
+
+function endRowDrag() {
+  els.list.querySelectorAll('.row.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+  clearDropMarks();
+  rowDrag.line = -1;
+  rowDrag.section = -1;
+  rowDrag.over = -1;
+  rowDrag.after = false;
+  if (state.dragRow) {
+    state.dragRow = false;
+    syncBusy();
+  }
+}
+
+/* 把 fromLine 那一条挪到 toLine 前/后 */
+async function moveTaskRow(fromLine, toLine, after) {
+  const arr = lines();
+  if (typeof arr[fromLine] !== 'string' || fromLine === toLine) return;
+  const moving = arr.splice(fromLine, 1)[0];
+  const base = fromLine < toLine ? toLine - 1 : toLine;
+  const at = after ? base + 1 : base;
+  arr.splice(at, 0, moving);
+  await commit(arr, at);
+  toast('顺序已调整');
+}
+
+els.list.addEventListener('dragstart', (e) => {
+  if (state.editing) { e.preventDefault(); return; }
+  const row = e.target.closest('.row[draggable="true"]');
+  if (!row) return;
+  const line = Number(row.dataset.line);
+  const sec = sectionOfTask(line);
+  if (!sec) return;
+  rowDrag.line = line;
+  rowDrag.section = sec.line;
+  rowDrag.over = -1;
+  row.classList.add('is-dragging');
+  try {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(line));
+  } catch (err) { /* 某些环境下 setData 会抛，忽略 */ }
+  state.dragRow = true;
+  syncBusy();
+});
+
+els.list.addEventListener('dragover', (e) => {
+  if (rowDrag.line < 0) return;
+  const row = e.target.closest('.row[draggable="true"]');
+  if (!row) return;
+  const line = Number(row.dataset.line);
+  if (line === rowDrag.line) return;
+  const sec = sectionOfTask(line);
+  if (!sec || sec.line !== rowDrag.section) return;   // 别的标题下不收
+  e.preventDefault();
+  try { e.dataTransfer.dropEffect = 'move'; } catch (err) {}
+  const rect = row.getBoundingClientRect();
+  const after = e.clientY > rect.top + rect.height / 2;
+  clearDropMarks();
+  row.classList.add(after ? 'is-drop-below' : 'is-drop-above');
+  rowDrag.over = line;
+  rowDrag.after = after;
+});
+
+els.list.addEventListener('drop', (e) => {
+  if (rowDrag.line < 0) return;
+  const row = e.target.closest('.row[draggable="true"]');
+  if (!row) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const from = rowDrag.line;
+  const fromSection = rowDrag.section;
+  const line = Number(row.dataset.line);
+  const sec = sectionOfTask(line);
+  const rect = row.getBoundingClientRect();
+  const after = e.clientY > rect.top + rect.height / 2;
+  endRowDrag();
+  if (!sec || sec.line !== fromSection) return;
+  if (line === from) return;
+  moveTaskRow(from, line, after);
+});
+
+els.list.addEventListener('dragend', endRowDrag);
 
 /* 双击就地编辑：点标题改标题、点正文改文字、点时间改时间 */
 els.list.addEventListener('dblclick', (e) => {
@@ -1798,19 +1989,156 @@ function submitComposer() {
     els.composerNewTitle.focus();
     return;
   }
-  addTask(value, target);
+  addTask(value, target, els.composerTime ? els.composerTime.value : '');
   els.composerInput.value = '';
   if (target.kind === 'new') els.composerNewTitle.value = '';
+  closeRemindPop();
+  if (els.composerTime) {
+    els.composerTime.value = '';
+    paintComposerRemind();
+  }
   els.composerInput.focus();
   toast('已添加');
+}
+
+/* 「提醒」那个小胶囊：没填时间是灰的，填了就换成主题色 */
+function paintComposerRemind() {
+  if (!els.composerRemind || !els.composerTime) return;
+  els.composerRemind.classList.toggle('has-time', !!normHM(els.composerTime.value));
+}
+
+/* 时间面板：原生 <input type="time"> 的选择器在 400 宽的窗口里会被裁掉，
+   所以自己弹一个面板，给几个常用时间点，也能直接手输 */
+function remindQuickList() {
+  const list = [];
+  const d = new Date(Date.now() + 60 * 1000);
+  const step = 30;
+  let mins = Math.ceil((d.getHours() * 60 + d.getMinutes()) / step) * step;
+  for (let i = 0; i < 6; i++) {
+    const h = Math.floor((mins % 1440) / 60);
+    const mi = mins % 60;
+    list.push(`${pad2(h)}:${pad2(mi)}`);
+    mins += step;
+  }
+  return list;
+}
+
+function openRemindPop() {
+  if (!els.remindPop) return;
+  if (!els.remindPop.hidden) return;
+  if (els.remindGrid) {
+    els.remindGrid.innerHTML = '';
+    remindQuickList().forEach((hm) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'remind-pop__item';
+      b.textContent = hm;
+      b.addEventListener('click', () => {
+        setComposerTime(hm);
+        closeRemindPop();
+      });
+      els.remindGrid.append(b);
+    });
+  }
+  if (els.remindInput) {
+    els.remindInput.value = normHM(els.composerTime && els.composerTime.value) || '';
+  }
+  els.remindPop.hidden = false;
+  if (els.remindInput) els.remindInput.focus();
+}
+
+function closeRemindPop() {
+  if (els.remindPop) els.remindPop.hidden = true;
+}
+
+function setComposerTime(hm) {
+  if (!els.composerTime) return;
+  els.composerTime.value = hm || '';
+  paintComposerRemind();
+}
+
+/* 手输框里回车/点确定：认 9:30、0930、930 这几种写法 */
+function applyRemindInput() {
+  if (!els.remindInput) return;
+  const raw = String(els.remindInput.value || '').trim();
+  if (!raw) {
+    setComposerTime('');
+    return true;
+  }
+  const hm = normHM(raw);
+  if (!hm) {
+    toast('时间填成 9:30 这样');
+    return false;
+  }
+  setComposerTime(hm);
+  return true;
+}
+
+if (els.composerRemind) {
+  els.composerRemind.addEventListener('click', (e) => {
+    if (e.target === els.composerTime) return;   // 点的是时间本身，直接手打
+    if (els.remindPop && !els.remindPop.hidden) closeRemindPop();
+    else openRemindPop();
+  });
+}
+if (els.remindOk) {
+  els.remindOk.addEventListener('click', () => {
+    if (applyRemindInput()) closeRemindPop();
+  });
+}
+if (els.remindInput) {
+  els.remindInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (applyRemindInput()) closeRemindPop();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeRemindPop();
+    }
+  });
+}
+/* 点面板以外的地方就收起（点弹出层本身不算） */
+document.addEventListener('mousedown', (e) => {
+  if (!els.remindPop || els.remindPop.hidden) return;
+  if (els.remindPop.contains(e.target)) return;
+  if (els.composerRemind && els.composerRemind.contains(e.target)) return;
+  closeRemindPop();
+});
+if (els.composerTime) {
+  ['input', 'change'].forEach((ev) => {
+    els.composerTime.addEventListener(ev, paintComposerRemind);
+  });
+  /* 手输完（失焦）统一成 09:30 这种写法 */
+  els.composerTime.addEventListener('blur', () => {
+    const hm = normHM(els.composerTime.value);
+    if (hm && hm !== els.composerTime.value) els.composerTime.value = hm;
+    else if (!hm && els.composerTime.value) toast('时间填成 9:30 这样');
+    if (!hm) els.composerTime.value = '';
+    paintComposerRemind();
+  });
+  els.composerTime.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeComposer();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      submitComposer();
+    }
+  });
 }
 
 function openComposer(opts) {
   const preferNew = !!(opts && opts.newHeading);
   els.composer.hidden = false;
   els.composerInput.value = '';
+  if (els.composerTime) {
+    els.composerTime.value = '';
+    paintComposerRemind();
+  }
   state.composerOpen = true;
   openComposerMenu(false);
+  closeRemindPop();
   fillComposerGroups(preferNew);
   syncBusy();
   if (!preferNew) requestAnimationFrame(() => els.composerInput.focus());
@@ -1818,9 +2146,14 @@ function openComposer(opts) {
 
 function closeComposer() {
   openComposerMenu(false);
+  closeRemindPop();
   els.composer.hidden = true;
   els.composerInput.value = '';
   els.composerNewTitle.value = '';
+  if (els.composerTime) {
+    els.composerTime.value = '';
+    paintComposerRemind();
+  }
   state.composerOpen = false;
   // 收起后把焦点从输入框上摘掉，否则 Esc 之后会留一圈焦点描边
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -2414,6 +2747,11 @@ function buildPanel() {
   body.append(sectionTitle('行为', 'behavior'));
   body.append(setRow('吸附顶部（悬停展开）', makeSwitch('dock')));
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
+  body.append(setRow('待办到点提醒', makeSwitch('remind')));
+  const remindNote = document.createElement('div');
+  remindNote.className = 'note';
+  remindNote.textContent = '待办行尾写了时间（比如 09:30）就会在那分钟把卡片展开提醒你，双击行尾的时间可以改；新建待办时底部的「提醒」也能直接选。';
+  body.append(remindNote);
   body.append(setRow('开机自启动', makeAutoStartSwitch()));
   const startupNote = document.createElement('div');
   startupNote.className = 'note';
@@ -2688,6 +3026,9 @@ async function init() {
   layout();
   render();
   renderClip();
+
+  // 到点提醒：每 15 秒对一次表
+  startRemindWatch();
 
   setInterval(() => {
     if (state.tab === 'music' && state.now && state.now.status === 'Playing') paintProgress();

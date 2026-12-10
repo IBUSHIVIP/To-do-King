@@ -240,7 +240,26 @@
             <button class="composer__cancel" id="composerCancel" type="button">取消</button>
             <button class="composer__ok" id="composerOk" type="button">添加</button>
           </div>
-          <span class="composer__hint">Enter 添加 · Esc 取消</span>
+          <div class="composer__hint">
+            <div class="remind" id="composerRemind" title="点一下选提醒时间，到点会把卡片展开提醒你；不填就不提醒">
+              <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="8.2"></circle><path d="M12 7.4V12l3 1.8"></path>
+              </svg>
+              <span>提醒</span>
+              <input type="text" id="composerTime" inputmode="numeric" maxlength="5"
+                     placeholder="--:--" aria-label="提醒时间" autocomplete="off">
+            </div>
+            <span class="composer__tip">Enter 添加 · Esc 取消</span>
+          </div>
+          <div class="remind-pop" id="remindPop" hidden>
+            <div class="remind-pop__grid" id="remindGrid"></div>
+            <div class="remind-pop__foot">
+              <input id="remindInput" type="text" inputmode="numeric" maxlength="5"
+                     placeholder="H:MM" autocomplete="off">
+              <button id="remindOk" type="button">确定</button>
+            </div>
+          </div>
         </div>
 
         <div class="toast" id="toast"></div>

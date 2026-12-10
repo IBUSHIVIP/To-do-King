@@ -80,6 +80,7 @@ const DEFAULTS = {
   bgFade: 70,          // 背景图透明度 %：100 = 完全透明（等于没开）
   dock: true,          // 吸附顶部，悬停自动展开
   alwaysOnTop: true,
+  remind: true,        // 行尾写了 HH:MM 的待办到点提醒（展开卡片）
   autoUpdate: true,    // 启动后自动检查新版本
   mdPath: '',
   clipEnabled: true,   // 记录剪贴板历史
@@ -1310,7 +1311,11 @@ function registerIpc() {
 
   ipcMain.handle('win:mode', (_e, mode) => {
     if (mode !== 'dock' && mode !== 'open') return state.mode;
-    if (mode === 'open') cancelCollapse();
+    if (mode === 'open') {
+      cancelCollapse();
+      // 到点提醒可能在窗口被隐藏时触发，这里顺手把它叫回来
+      if (win && !win.isDestroyed() && !win.isVisible()) win.showInactive();
+    }
     applyMode(mode);
     return state.mode;
   });

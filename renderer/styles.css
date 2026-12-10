@@ -886,6 +886,9 @@ html, body {
 .card:hover .scroller,
 .card.is-hover .scroller { overflow-y: auto; }
 
+/* 到点提醒时临时解锁滚动，好把那一条滚到视野中间（5 秒后恢复） */
+.card.is-remindview .scroller { overflow-y: auto; }
+
 .scroller::-webkit-scrollbar { width: 0; height: 0; }
 .card:hover .scroller::-webkit-scrollbar,
 .card.is-hover .scroller::-webkit-scrollbar { width: 4px; }
@@ -958,6 +961,34 @@ html, body {
   transition: background .18s ease;
 }
 .row:hover { background: var(--hover); }
+
+/* 拖拽排序：整行可拖，落点画一条主题色细线 */
+.row[draggable="true"] { cursor: grab; }
+.row[draggable="true"]:active { cursor: grabbing; }
+.row.is-dragging { opacity: .38; }
+.row.is-drop-above::before,
+.row.is-drop-below::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.row.is-drop-above::before { top: -1px; }
+.row.is-drop-below::before { bottom: -1px; }
+
+/* 到点提醒：那一行闪两下，提示是哪条 */
+@keyframes remindPulse {
+  0%, 100% { box-shadow: inset 0 0 0 0 rgba(var(--accent-rgb), 0); }
+  35%      { box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .62); background: rgba(var(--accent-rgb), .10); }
+}
+.row.is-remind {
+  border-radius: 13px;
+  animation: remindPulse 1.1s ease 0s 4;
+}
 
 .row__ring {
   position: relative;
@@ -1394,7 +1425,120 @@ html, body {
 }
 .composer input::placeholder { color: var(--text-faint); }
 .composer input { user-select: text; }
-.composer__hint { flex: 0 0 auto; font-size: 10px; color: var(--text-faint); }
+/* 底部这一行左边是「提醒」时间，右边是快捷键提示 */
+.composer__hint {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.composer__tip { flex: 0 0 auto; white-space: nowrap; }
+
+.remind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 2px 6px 2px 5px;
+  border-radius: 7px;
+  background: rgba(var(--line-rgb), .07);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background .16s, color .16s;
+}
+.remind:hover { background: rgba(var(--line-rgb), .13); }
+.remind.has-time {
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 76%, var(--text));
+}
+.remind svg { flex: 0 0 auto; }
+.remind input {
+  width: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.remind input::placeholder { color: var(--text-faint); }
+
+/* 时间选择面板：原生 time 弹层在 400 宽的窗口里会被裁掉，
+   所以自己画一个，往上弹，带几个常用时间点 + 手输 */
+.remind-pop {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  padding: 8px 9px 9px;
+  border-radius: 11px;
+  background: rgb(var(--panel-a-rgb));
+  border: 1px solid rgba(var(--line-rgb), .14);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .18);
+}
+.remind-pop__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.remind-pop__item {
+  flex: 1 1 auto;
+  min-width: 46px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(var(--line-rgb), .07);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+.remind-pop__item:hover {
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 76%, var(--text));
+}
+.remind-pop__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+.remind-pop__foot input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid rgba(var(--line-rgb), .14);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.remind-pop__foot input:focus { border-color: rgba(var(--accent-rgb), .5); }
+.remind-pop__foot button {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(var(--accent-rgb), .16);
+  color: color-mix(in srgb, var(--accent) 76%, var(--text));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.remind-pop__foot button:hover { background: rgba(var(--accent-rgb), .26); }
 
 /* ---------------- 标题筛选栏 ---------------- */
 
