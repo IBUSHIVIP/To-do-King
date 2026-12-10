@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>待办提醒</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1b1f27;
+    --dim: rgba(27, 31, 39, .56);
+    --line: rgba(27, 31, 39, .12);
+    --accent: #4c6fff;
+    --accent-soft: rgba(76, 111, 255, .12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1f26;
+      --fg: #f2f4f8;
+      --dim: rgba(242, 244, 248, .62);
+      --line: rgba(242, 244, 248, .14);
+      --accent-soft: rgba(120, 148, 255, .18);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+  }
+  .wrap {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 18px 14px;
+    border-radius: 16px;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, .26);
+    animation: pop .22s cubic-bezier(.2, .9, .3, 1.2);
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(-8px) scale(.97); }
+    to { opacity: 1; transform: none; }
+  }
+  .hd { display: flex; align-items: center; gap: 8px; }
+  .bell {
+    width: 22px; height: 22px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .hd__t { font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: .04em; }
+  .hd__w { margin-left: auto; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .list { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+  .item {
+    display: flex; align-items: baseline; gap: 8px;
+    font-size: 15px; font-weight: 600; line-height: 1.35;
+  }
+  .item__dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
+    background: var(--accent); transform: translateY(-3px);
+  }
+  .item__when { font-size: 11px; font-weight: 500; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .foot { display: flex; align-items: center; gap: 8px; }
+  .foot .grow { flex: 1 1 auto; font-size: 11px; color: var(--dim); }
+  button {
+    font: inherit; font-size: 12px;
+    padding: 6px 12px; border-radius: 9px; border: 1px solid transparent;
+    cursor: pointer; transition: background .14s, color .14s, border-color .14s;
+  }
+  .ghost { background: transparent; color: var(--dim); border-color: var(--line); }
+  .ghost:hover { color: var(--fg); }
+  .soft { background: var(--accent-soft); color: var(--accent); }
+  .soft:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .primary { background: var(--accent); color: #fff; }
+  .primary:hover { filter: brightness(1.06); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hd">
+      <span class="bell">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8.5a6 6 0 1 0-12 0c0 4.2-1.6 5.6-1.6 5.6h15.2S18 12.7 18 8.5"></path>
+          <path d="M13.7 18a2 2 0 0 1-3.4 0"></path>
+        </svg>
+      </span>
+      <span class="hd__t">到点提醒</span>
+      <span class="hd__w" id="when"></span>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="foot">
+      <span class="grow" id="hint"></span>
+      <button class="ghost" id="snooze">5 分钟后再提醒</button>
+      <button class="soft" id="later">知道了</button>
+      <button class="primary" id="done">标记完成</button>
+    </div>
+  </div>
+<script>
+  const api = window.remindApi;
+  let payload = { items: [] };
+
+  function paint(data) {
+    payload = data && Array.isArray(data.items) ? data : { items: [] };
+    const list = document.getElementById('list');
+    list.innerHTML = '';
+    payload.items.forEach((it) => {
+      const row = document.createElement('div');
+      row.className = 'item';
+      const dot = document.createElement('span');
+      dot.className = 'item__dot';
+      const txt = document.createElement('span');
+      txt.textContent = it.text || '(没有内容)';
+      row.append(dot, txt);
+      if (it.when) {
+        const w = document.createElement('span');
+        w.className = 'item__when';
+        w.textContent = it.when;
+        row.append(w);
+      }
+      list.append(row);
+    });
+    document.getElementById('when').textContent = new Date().toTimeString().slice(0, 5);
+    document.getElementById('hint').textContent = payload.items.length > 1
+      ? `${payload.items.length} 条待办到点了`
+      : '该去做这件事了';
+  }
+
+  function act(kind) {
+    if (api) api.action(kind);
+  }
+
+  document.getElementById('done').addEventListener('click', () => act('done'));
+  document.getElementById('snooze').addEventListener('click', () => act('snooze'));
+  document.getElementById('later').addEventListener('click', () => act('dismiss'));
+  document.getElementById('close')?.addEventListener('click', () => act('dismiss'));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') act('dismiss');
+    else if (e.key === 'Enter') act('done');
+  });
+
+  if (api) api.onShow(paint);
+</script>
+</body>
+</html>

@@ -80,5 +80,9 @@ contextBridge.exposeInMainWorld('todoApi', {
   onWillCollapse: (cb) => ipcRenderer.on('ui:will-collapse', () => cb()),
   onCancelCollapse: (cb) => ipcRenderer.on('ui:cancel-collapse', () => cb()),
   onOpenSettings: (cb) => ipcRenderer.on('ui:open-settings', () => cb()),
-  onUpdate: (cb) => ipcRenderer.on('ui:update', (_e, data) => cb(data))
+  onUpdate: (cb) => ipcRenderer.on('ui:update', (_e, data) => cb(data)),
+
+  /* 到点提醒：主进程算时间、弹小窗，这边只负责把现场摆好 */
+  onRemindHit: (cb) => ipcRenderer.on('remind:hit', (_e, data) => cb(data)),
+  onRemindAction: (cb) => ipcRenderer.on('remind:action', (_e, data) => cb(data))
 });

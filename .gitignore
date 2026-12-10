@@ -10,6 +10,7 @@ release/
 # 用户数据（首次运行会在程序目录自动生成，不入库）
 config/settings.json
 config/theme.json
+config/remind-state.json
 data/
 
 # 系统 / 编辑器

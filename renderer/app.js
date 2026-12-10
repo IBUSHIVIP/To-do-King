@@ -41,8 +41,19 @@ const els = {
   composerRemind: $('composerRemind'),
   composerTime: $('composerTime'),
   remindPop: $('remindPop'),
-  remindGrid: $('remindGrid'),
-  remindInput: $('remindInput'),
+  remindPrev: $('remindPrev'),
+  remindNext: $('remindNext'),
+  remindMonth: $('remindMonth'),
+  remindToday: $('remindToday'),
+  remindDays: $('remindDays'),
+  remindH: $('remindH'),
+  remindM: $('remindM'),
+  remindHUp: $('remindHUp'),
+  remindHDown: $('remindHDown'),
+  remindMUp: $('remindMUp'),
+  remindMDown: $('remindMDown'),
+  remindPreview: $('remindPreview'),
+  remindClear: $('remindClear'),
   remindOk: $('remindOk'),
   composerLevel: $('composerLevel'),
   composerNewTitle: $('composerNewTitle'),
@@ -131,6 +142,7 @@ const state = {
   editing: null,
   dragBusy: false,
   update: null,
+  remindPick: { date: '', hm: '' },   // 新建面板里选中的提醒时间（date 为空 = 今天）
 };
 
 /* ---------------- 工具 ---------------- */
@@ -904,6 +916,7 @@ function endDrag() {
   showDropMask(false);
   state.dragBusy = false;
   syncBusy();
+  if (!state.dragRow) stopEdgeScroll();
 }
 
 window.addEventListener('dragenter', (e) => {
@@ -915,6 +928,7 @@ window.addEventListener('dragenter', (e) => {
   state.dragBusy = true;
   syncBusy();
   showDropMask(true);
+  startEdgeScroll();
 });
 
 window.addEventListener('dragover', (e) => {
@@ -1042,7 +1056,7 @@ function buildList(nodes, skipGroupLine, active) {
           `<div class="row${n.done ? ' done' : ''}" data-line="${n.line}" draggable="true" title="${escapeAttr(stripTags(n.html))}">
              <button class="row__ring" data-act="toggle" style="--ring:${color}" aria-label="切换完成状态"></button>
              <div class="row__main"><span class="row__title">${n.html}</span></div>
-             ${n.time ? `<span class="row__time">${n.time}</span>` : ''}
+             ${n.time ? `<span class="row__time">${timeLabel(n)}</span>` : ''}
              <button class="row__del" data-act="del" title="删除这一条">
                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
                     stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
@@ -1057,7 +1071,7 @@ function buildList(nodes, skipGroupLine, active) {
           `<div class="row" data-line="${n.line}">
              <span class="bullet__dot" style="background:${color}"></span>
              <div class="row__main"><span class="row__title">${n.html}</span></div>
-             ${n.time ? `<span class="row__time">${n.time}</span>` : ''}
+             ${n.time ? `<span class="row__time">${timeLabel(n)}</span>` : ''}
            </div>`
         );
         break;
@@ -1186,15 +1200,25 @@ function splitLine(src) {
 }
 
 function splitTime(prefix, rest) {
-  const t = rest.match(/\s(\d{1,2}:\d{2})\s*$/);
+  /* 行尾允许「HH:MM」「MM-DD HH:MM」「YYYY-MM-DD HH:MM」，日期原样带走 */
+  const t = rest.match(/\s((?:\d{4}-)?\d{1,2}-\d{1,2}\s+)?(\d{1,2}:\d{2})\s*$/);
   if (t && t.index > 0) {
-    return { prefix, body: rest.slice(0, t.index).trimEnd(), time: t[1], tail: '' };
+    return {
+      prefix,
+      body: rest.slice(0, t.index).trimEnd(),
+      date: t[1] ? t[1].trim() : '',
+      time: t[2],
+      tail: ''
+    };
   }
-  return { prefix, body: rest, time: '', tail: '' };
+  return { prefix, body: rest, date: '', time: '', tail: '' };
 }
 
 function joinLine(parts) {
-  return parts.prefix + parts.body + (parts.tail || '') + (parts.time ? ' ' + parts.time : '');
+  const when = parts.time
+    ? ' ' + (parts.date ? parts.date + ' ' : '') + parts.time
+    : '';
+  return parts.prefix + parts.body + (parts.tail || '') + when;
 }
 
 /* 双击文字进入编辑：正文直接变成可编辑区，回车存、Esc 撤、点别处也算存 */
@@ -1216,8 +1240,10 @@ function beginEdit(el, line, kind) {
   };
   state.editing = info;
 
-  /* 时间那一栏只放 HH:MM，正文编辑显示不带时间的原文 */
-  el.textContent = info.kind === 'time' ? (parts.time || '') : parts.body;
+  /* 时间那一栏只放时间，正文编辑显示不带时间的原文 */
+  el.textContent = info.kind === 'time'
+    ? (parts.time ? (parts.date ? `${parts.date} ${parts.time}` : parts.time) : '')
+    : parts.body;
   el.classList.add('is-editing');
   el.setAttribute('contenteditable', 'plaintext-only');
   el.spellcheck = false;
@@ -1278,17 +1304,19 @@ function applyEdit(info, next) {
 
   if (info.kind === 'time') {
     if (!next) {
-      /* 清空时间 = 把行尾时间删掉 */
+      /* 清空时间 = 把行尾时间（连同日期）删掉 */
+      parts.date = '';
       parts.time = '';
       parts.tail = parts.tail || '';
     } else {
-      const t = next.match(/^(\d{1,2}:\d{2})$/);
+      const t = next.match(/^((?:\d{4}-)?\d{1,2}-\d{1,2}\s+)?(\d{1,2}:\d{2})$/);
       if (!t) {
-        toast('时间要写成 09:30 这样');
+        toast('时间要写成 09:30，或 12-15 09:30');
         render();
         return;
       }
-      parts.time = t[1];
+      parts.date = t[1] ? t[1].trim() : '';
+      parts.time = t[2];
     }
   } else {
     if (!next) {
@@ -1306,11 +1334,11 @@ function applyEdit(info, next) {
   toast(info.kind === 'time' ? '时间已更新' : '已保存修改');
 }
 
-function addTask(text, target, time) {
+function addTask(text, target, when) {
   const value = String(text || '').trim();
   if (!value) return null;
-  /* 提醒时间跟行尾的 HH:MM 是同一个字段，写进去就能在列表右侧看到 */
-  const stamp = normHM(time);
+  /* 提醒时间就是行尾那一段：今天写 HH:MM，别的日子写 MM-DD HH:MM */
+  const stamp = when && when.hm ? formatWhen(when.date, when.hm) : '';
   const item = stamp ? `- [ ] ${value} ${stamp}` : `- [ ] ${value}`;
 
   const arr = lines();
@@ -1369,14 +1397,10 @@ function addTask(text, target, time) {
   return commit(arr, at);
 }
 
-/* ---------------- 到点提醒 ----------------
-   待办行尾的 HH:MM 就是提醒时间：到那一分钟，卡片自己展开、滚到那一条并闪两下。
-   只在「当前这一分钟」触发，所以关机错过的不会在开机时补一堆；
-   同一天同一条只提醒一次（key 里有日期，重启应用最多多提醒一次，不会刷屏）。 */
-
-const REMIND_TICK = 15000;
-const firedReminders = new Set();
-let remindTimer = 0;
+/* ---------------- 到点提醒（展示侧） ----------------
+   时间判断在主进程（窗口收进托盘后渲染层会被降频，靠不住）：
+   主进程算到点后弹独立小窗，再发 remind:hit 过来，这边负责
+   切到待办页、展开卡片、把那一条滚进视野并描一圈主题色。 */
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -1391,31 +1415,84 @@ function normHM(v) {
   return `${pad2(h)}:${pad2(mi)}`;
 }
 
+/* '12-15' / '2026-12-15' 都收；空串表示「没写日期 = 今天」 */
+function normDate(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const m = s.match(/^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$/);
+  if (!m) return '';
+  const y = m[1] ? Number(m[1]) : new Date().getFullYear();
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  return m[1] ? `${y}-${pad2(mo)}-${pad2(d)}` : `${pad2(mo)}-${pad2(d)}`;
+}
+
+function dateToISO(y, mo, d) {
+  return `${y}-${pad2(mo)}-${pad2(d)}`;
+}
+
+/* 把「12-15 + 09:30」拼成一个真实时间点；不合法返回 null */
+function whenToDate(date, hm) {
+  const t = normHM(hm);
+  if (!t) return null;
+  const [h, mi] = t.split(':').map(Number);
+  const d = normDate(date);
+  let y, mo, day;
+  if (!d) {
+    const now = new Date();
+    y = now.getFullYear();
+    mo = now.getMonth() + 1;
+    day = now.getDate();
+  } else if (d.length > 5) {
+    [y, mo, day] = d.split('-').map(Number);
+  } else {
+    const [m2, d2] = d.split('-').map(Number);
+    y = new Date().getFullYear();
+    mo = m2;
+    day = d2;
+  }
+  const out = new Date(y, mo - 1, day, h, mi, 0, 0);
+  if (out.getMonth() !== mo - 1 || out.getDate() !== day) return null;  // 2-30 这种
+  return out;
+}
+
+/* 行尾怎么写：今天只写 HH:MM，今年写 MM-DD HH:MM，跨年写全 */
+function formatWhen(date, hm) {
+  const t = normHM(hm);
+  if (!t) return '';
+  const d = normDate(date);
+  if (!d) return t;
+  const now = new Date();
+  const when = whenToDate(d, t);
+  if (!when) return t;
+  const sameDay = when.getFullYear() === now.getFullYear()
+    && when.getMonth() === now.getMonth()
+    && when.getDate() === now.getDate();
+  if (sameDay) return t;
+  if (when.getFullYear() === now.getFullYear()) return `${pad2(when.getMonth() + 1)}-${pad2(when.getDate())} ${t}`;
+  return `${when.getFullYear()}-${pad2(when.getMonth() + 1)}-${pad2(when.getDate())} ${t}`;
+}
+
+/* 列表右侧显示：今天的只显示时间，别的日子带上日期 */
+function timeLabel(n) {
+  const t = n && n.time ? n.time : '';
+  const d = n && n.date ? n.date : '';
+  if (!t) return '';
+  if (!d) return t;
+  return `${d} ${t}`;
+}
+
 function nowHM() {
   const d = new Date();
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-function checkReminders() {
-  if (!state.md || !Array.isArray(state.nodes)) return;
-  if (state.settings && state.settings.remind === false) return;
-  const hm = nowHM();
-  const day = new Date().toDateString();
-  const due = [];
-  state.nodes.forEach((n) => {
-    if (n.kind !== 'task' || n.done) return;
-    if (normHM(n.time) !== hm) return;
-    const key = `${day}|${hm}|${stripTags(n.html) || n.text || n.line}`;
-    if (firedReminders.has(key)) return;
-    firedReminders.add(key);
-    due.push(n);
-  });
-  if (due.length) fireReminder(due);
-}
-
-function fireReminder(due) {
-  const first = due[0];
-  const names = due.map((n) => stripTags(n.html)).join('、');
+function fireReminder(items) {
+  const list = (items || []).filter((i) => i && i.text);
+  if (!list.length) return;
+  const first = list[0];
+  const names = list.map((i) => i.text).join('、');
   const short = names.length > 28 ? `${names.slice(0, 28)}…` : names;
   toast(`提醒：${short}`);
   // 占住 busy，别刚展开就被鼠标移出逻辑收回去了
@@ -1427,7 +1504,12 @@ function fireReminder(due) {
   /* 展开是 560ms 的尺寸动画，等窗口长开了再滚：
      早滚会按折叠时的高度算位置，滚不到那一行。 */
   setTimeout(() => {
-    const el = els.list.querySelector(`[data-line="${first.line}"]`);
+    let el = els.list.querySelector(`[data-line="${first.line}"]`);
+    /* md 被外部改过的话行号会错位，退一步按文字找 */
+    if (!el || !el.textContent.includes(first.text.slice(0, 6))) {
+      el = [...els.list.querySelectorAll('.row[draggable="true"]')]
+        .find((r) => r.textContent.includes(first.text)) || el;
+    }
     if (!el) return;
     const sc = el.closest('.scroller');
     el.classList.add('is-remind');
@@ -1448,9 +1530,48 @@ function fireReminder(due) {
   }, 640);
 }
 
-function startRemindWatch() {
-  clearInterval(remindTimer);
-  remindTimer = setInterval(checkReminders, REMIND_TICK);
+/* 提醒小窗上按了「标记完成 / 5 分钟后再提醒」 */
+function handleRemindAction(payload) {
+  const action = payload && payload.action;
+  const items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+  if (!action || !items.length) return;
+  const arr = lines();
+  let changed = false;
+  /* 主进程给的 text 是剥过 markdown 的纯文本，行里还带着 ** 和链接，比对前先抹平 */
+  const flat = (s) => String(s || '').replace(/[*_~`]/g, '').replace(/\[(.*?)\]\([^)]*\)/g, '$1');
+
+  items.forEach((it) => {
+    const text = flat(it.text);
+    let idx = Number(it.line);
+    if (idx < 0 || idx >= arr.length || typeof arr[idx] !== 'string'
+      || !flat(arr[idx]).includes(text.slice(0, 6))) {
+      idx = arr.findIndex((l) => /^\s*[-*+]\s+\[ \]/.test(l) && flat(l).includes(text));
+    }
+    if (idx < 0 || typeof arr[idx] !== 'string') return;
+
+    if (action === 'done') {
+      const next = arr[idx].replace(/^(\s*[-*+]\s+)\[\s\]/, '$1[x]');
+      if (next !== arr[idx]) { arr[idx] = next; changed = true; }
+      return;
+    }
+
+    if (action === 'snooze') {
+      const parts = splitLine(arr[idx]);
+      if (!parts) return;
+      const next = new Date(Date.now() + 5 * 60 * 1000);
+      next.setSeconds(0, 0);
+      const hm = `${pad2(next.getHours())}:${pad2(next.getMinutes())}`;
+      const sameDay = next.toDateString() === new Date().toDateString();
+      parts.date = sameDay ? '' : `${pad2(next.getMonth() + 1)}-${pad2(next.getDate())}`;
+      parts.time = hm;
+      const line = joinLine(parts);
+      if (line !== arr[idx]) { arr[idx] = line; changed = true; }
+    }
+  });
+
+  if (!changed) return;
+  commit(arr);
+  toast(action === 'done' ? '已标记完成' : '5 分钟后再提醒');
 }
 
 /* ---------------- 形态切换 ---------------- */
@@ -1535,7 +1656,6 @@ els.card.addEventListener('pointerenter', () => {
   state.hover = true;
   els.card.classList.add('is-hover');
   api.hover('enter');
-  startEdgeScroll();
 });
 
 els.card.addEventListener('pointerleave', () => {
@@ -1558,7 +1678,10 @@ els.dock.addEventListener('click', () => {
 function startEdgeScroll() {
   if (state.scrollRaf) return;
   const tick = () => {
-    if (!state.hover) {
+    /* 只有「正在拖」的时候才自动贴边滚：拖行排序、拖文件进来。
+       以前是鼠标在卡片里就一直跑，指针停在列表上下沿 28px 内列表会自己一路滑，
+       看起来像没点任何地方列表自己在动。 */
+    if (!state.hover || (!state.dragRow && !state.dragBusy)) {
       state.scrollRaf = 0;
       return;
     }
@@ -1591,6 +1714,8 @@ let drag = null;
 els.scroller.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (e.target.closest('button, a')) return;
+  // 待办行自己带拖拽排序，别在这里再抢一次手势
+  if (e.target.closest('.row[draggable="true"]')) return;
   drag = { y: e.clientY, top: els.scroller.scrollTop };
 });
 window.addEventListener('pointermove', (e) => {
@@ -1643,6 +1768,7 @@ function endRowDrag() {
   rowDrag.section = -1;
   rowDrag.over = -1;
   rowDrag.after = false;
+  if (!state.dragBusy) stopEdgeScroll();
   if (state.dragRow) {
     state.dragRow = false;
     syncBusy();
@@ -1678,6 +1804,7 @@ els.list.addEventListener('dragstart', (e) => {
   } catch (err) { /* 某些环境下 setData 会抛，忽略 */ }
   state.dragRow = true;
   syncBusy();
+  startEdgeScroll();
 });
 
 els.list.addEventListener('dragover', (e) => {
@@ -1989,115 +2116,218 @@ function submitComposer() {
     els.composerNewTitle.focus();
     return;
   }
-  addTask(value, target, els.composerTime ? els.composerTime.value : '');
+  addTask(value, target, state.remindPick);
   els.composerInput.value = '';
   if (target.kind === 'new') els.composerNewTitle.value = '';
   closeRemindPop();
-  if (els.composerTime) {
-    els.composerTime.value = '';
-    paintComposerRemind();
-  }
+  state.remindPick = { date: '', hm: '' };
+  paintComposerRemind();
   els.composerInput.focus();
   toast('已添加');
 }
 
-/* 「提醒」那个小胶囊：没填时间是灰的，填了就换成主题色 */
+/* 「提醒」小胶囊：没选时间是灰的，选了就换成主题色并把时间显示出来 */
 function paintComposerRemind() {
   if (!els.composerRemind || !els.composerTime) return;
-  els.composerRemind.classList.toggle('has-time', !!normHM(els.composerTime.value));
+  const pick = state.remindPick || { date: '', hm: '' };
+  const on = !!(pick.hm);
+  els.composerRemind.classList.toggle('has-time', on);
+  els.composerTime.value = on ? formatWhen(pick.date, pick.hm) : '';
+  /* 带日期的写法更长，宽度跟着内容走，别把右边的提示挤掉 */
+  els.composerTime.style.width = on ? `${Math.min(88, 10 + els.composerTime.value.length * 6.2)}px` : '34px';
 }
 
-/* 时间面板：原生 <input type="time"> 的选择器在 400 宽的窗口里会被裁掉，
-   所以自己弹一个面板，给几个常用时间点，也能直接手输 */
-function remindQuickList() {
-  const list = [];
+/* ---------------- 日期 + 时间选择面板 ----------------
+   原生 time/date 弹层在 400 宽的窗口里会被裁，这里全自己画：
+   月历（可翻月、点「今天」回今天）+ 时/分步进 + 预览。 */
+
+/* 面板里的「当前正在编辑的」值：跟确定前的临时状态分开存 */
+const pick = { year: 0, month: 0, day: 0, hm: '09:00', hasDate: true };
+
+function pickReset(from) {
+  const base = from && from.hm ? whenToDate(from.date, from.hm) : null;
+  const d = base && !isNaN(base.getTime()) ? base : nextRoundHalf();
+  pick.year = d.getFullYear();
+  pick.month = d.getMonth();
+  pick.day = d.getDate();
+  pick.hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  pick.hasDate = true;
+}
+
+/* 没选过时间时的默认值：下一个整点或半点 */
+function nextRoundHalf() {
   const d = new Date(Date.now() + 60 * 1000);
-  const step = 30;
-  let mins = Math.ceil((d.getHours() * 60 + d.getMinutes()) / step) * step;
-  for (let i = 0; i < 6; i++) {
-    const h = Math.floor((mins % 1440) / 60);
-    const mi = mins % 60;
-    list.push(`${pad2(h)}:${pad2(mi)}`);
-    mins += step;
+  const m = d.getMinutes();
+  d.setMinutes(m <= 30 ? 30 : 60, 0, 0);
+  return d;
+}
+
+function pickStamp() {
+  return new Date(pick.year, pick.month, pick.day,
+    Number(pick.hm.slice(0, 2)), Number(pick.hm.slice(3, 5)), 0, 0);
+}
+
+function paintRemindPop() {
+  if (!els.remindPop) return;
+  const now = new Date();
+  if (els.remindMonth) els.remindMonth.textContent = `${pick.year} 年 ${pick.month + 1} 月`;
+
+  const first = new Date(pick.year, pick.month, 1);
+  const lead = (first.getDay() + 6) % 7;          // 周一为一周第一天
+  const daysInMonth = new Date(pick.year, pick.month + 1, 0).getDate();
+  const prevDays = new Date(pick.year, pick.month, 0).getDate();
+  const cells = [];
+  for (let i = lead - 1; i >= 0; i--) {
+    cells.push({ d: prevDays - i, out: true, month: pick.month - 1 });
   }
-  return list;
+  for (let d = 1; d <= daysInMonth; d++) cells.push({ d, out: false, month: pick.month });
+  while (cells.length % 7) {
+    cells.push({ d: cells.length - lead - daysInMonth + 1, out: true, month: pick.month + 1 });
+  }
+
+  if (els.remindDays) {
+    els.remindDays.innerHTML = '';
+    cells.forEach((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'remind-day';
+      b.textContent = String(c.d);
+      const isToday = !c.out
+        && pick.year === now.getFullYear() && pick.month === now.getMonth() && c.d === now.getDate();
+      const isOn = !c.out && c.d === pick.day;
+      if (c.out) b.classList.add('is-out');
+      if (isToday) b.classList.add('is-today');
+      if (isOn) b.classList.add('is-on');
+      b.addEventListener('click', () => {
+        if (c.out) {
+          const shift = new Date(pick.year, c.month, c.d);
+          pick.year = shift.getFullYear();
+          pick.month = shift.getMonth();
+          pick.day = shift.getDate();
+        } else {
+          pick.day = c.d;
+        }
+        paintRemindPop();
+      });
+      els.remindDays.append(b);
+    });
+  }
+
+  if (els.remindH) els.remindH.textContent = pick.hm.slice(0, 2);
+  if (els.remindM) els.remindM.textContent = pick.hm.slice(3, 5);
+  if (els.remindPreview) {
+    const stamp = pickStamp();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const that = new Date(stamp.getFullYear(), stamp.getMonth(), stamp.getDate());
+    const diff = Math.round((that - today) / 86400000);
+    let label = `${stamp.getMonth() + 1} 月 ${stamp.getDate()} 日`;
+    if (diff === 0) label = '今天';
+    else if (diff === 1) label = '明天';
+    else if (diff === 2) label = '后天';
+    else if (diff === -1) label = '昨天';
+    els.remindPreview.textContent = `${label} ${pick.hm}`;
+    els.remindPreview.style.color = diff < 0 || (diff === 0 && stamp.getTime() <= now.getTime())
+      ? 'color-mix(in srgb, #ff453a 70%, var(--text-faint))'
+      : '';
+  }
 }
 
 function openRemindPop() {
   if (!els.remindPop) return;
   if (!els.remindPop.hidden) return;
-  if (els.remindGrid) {
-    els.remindGrid.innerHTML = '';
-    remindQuickList().forEach((hm) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'remind-pop__item';
-      b.textContent = hm;
-      b.addEventListener('click', () => {
-        setComposerTime(hm);
-        closeRemindPop();
-      });
-      els.remindGrid.append(b);
-    });
-  }
-  if (els.remindInput) {
-    els.remindInput.value = normHM(els.composerTime && els.composerTime.value) || '';
-  }
+  pickReset(state.remindPick);
+  paintRemindPop();
   els.remindPop.hidden = false;
-  if (els.remindInput) els.remindInput.focus();
+  els.composerRemind.classList.add('is-open');
 }
 
 function closeRemindPop() {
   if (els.remindPop) els.remindPop.hidden = true;
+  if (els.composerRemind) els.composerRemind.classList.remove('is-open');
 }
 
-function setComposerTime(hm) {
-  if (!els.composerTime) return;
-  els.composerTime.value = hm || '';
-  paintComposerRemind();
-}
-
-/* 手输框里回车/点确定：认 9:30、0930、930 这几种写法 */
-function applyRemindInput() {
-  if (!els.remindInput) return;
-  const raw = String(els.remindInput.value || '').trim();
-  if (!raw) {
-    setComposerTime('');
-    return true;
-  }
-  const hm = normHM(raw);
-  if (!hm) {
-    toast('时间填成 9:30 这样');
-    return false;
-  }
-  setComposerTime(hm);
-  return true;
+/* 时/分步进：时循环 0-23，分按 5 走 */
+function stepPick(kind, dir) {
+  let [h, m] = pick.hm.split(':').map(Number);
+  if (kind === 'h') h = (h + dir + 24) % 24;
+  else m = (m + dir * 5 + 60) % 60;
+  pick.hm = `${pad2(h)}:${pad2(m)}`;
+  paintRemindPop();
 }
 
 if (els.composerRemind) {
-  els.composerRemind.addEventListener('click', (e) => {
-    if (e.target === els.composerTime) return;   // 点的是时间本身，直接手打
+  els.composerRemind.addEventListener('click', () => {
     if (els.remindPop && !els.remindPop.hidden) closeRemindPop();
     else openRemindPop();
   });
 }
+if (els.remindPrev) {
+  els.remindPrev.addEventListener('click', () => {
+    pick.month -= 1;
+    if (pick.month < 0) { pick.month = 11; pick.year -= 1; }
+    paintRemindPop();
+  });
+}
+if (els.remindNext) {
+  els.remindNext.addEventListener('click', () => {
+    pick.month += 1;
+    if (pick.month > 11) { pick.month = 0; pick.year += 1; }
+    paintRemindPop();
+  });
+}
+if (els.remindToday) {
+  els.remindToday.addEventListener('click', () => {
+    const now = new Date();
+    pick.year = now.getFullYear();
+    pick.month = now.getMonth();
+    pick.day = now.getDate();
+    paintRemindPop();
+  });
+}
+if (els.remindHUp) els.remindHUp.addEventListener('click', () => stepPick('h', 1));
+if (els.remindHDown) els.remindHDown.addEventListener('click', () => stepPick('h', -1));
+if (els.remindMUp) els.remindMUp.addEventListener('click', () => stepPick('m', 1));
+if (els.remindMDown) els.remindMDown.addEventListener('click', () => stepPick('m', -1));
+
+/* 滚轮也能调时/分，鼠标悬在数字上直接滚就行 */
+[[els.remindH, 'h'], [els.remindM, 'm']].forEach(([val, kind]) => {
+  if (!val || !val.parentElement) return;
+  val.parentElement.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    stepPick(kind, e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+});
+
+if (els.remindClear) {
+  els.remindClear.addEventListener('click', () => {
+    state.remindPick = { date: '', hm: '' };
+    paintComposerRemind();
+    closeRemindPop();
+  });
+}
 if (els.remindOk) {
   els.remindOk.addEventListener('click', () => {
-    if (applyRemindInput()) closeRemindPop();
-  });
-}
-if (els.remindInput) {
-  els.remindInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (applyRemindInput()) closeRemindPop();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeRemindPop();
+    const stamp = pickStamp();
+    const now = new Date();
+    if (stamp.getTime() < now.getTime() - 30000) {
+      toast('这个时间已经过去了');
+      return;
     }
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const that = new Date(stamp.getFullYear(), stamp.getMonth(), stamp.getDate());
+    const dateStr = that.getTime() === today.getTime()
+      ? ''
+      : `${pad2(stamp.getMonth() + 1)}-${pad2(stamp.getDate())}`;
+    /* 跨年的才写全日期，列表里别太长 */
+    const dateFull = stamp.getFullYear() !== now.getFullYear()
+      ? `${stamp.getFullYear()}-${pad2(stamp.getMonth() + 1)}-${pad2(stamp.getDate())}`
+      : dateStr;
+    state.remindPick = { date: dateFull, hm: pick.hm };
+    paintComposerRemind();
+    closeRemindPop();
   });
 }
+
 /* 点面板以外的地方就收起（点弹出层本身不算） */
 document.addEventListener('mousedown', (e) => {
   if (!els.remindPop || els.remindPop.hidden) return;
@@ -2105,22 +2335,13 @@ document.addEventListener('mousedown', (e) => {
   if (els.composerRemind && els.composerRemind.contains(e.target)) return;
   closeRemindPop();
 });
+
 if (els.composerTime) {
-  ['input', 'change'].forEach((ev) => {
-    els.composerTime.addEventListener(ev, paintComposerRemind);
-  });
-  /* 手输完（失焦）统一成 09:30 这种写法 */
-  els.composerTime.addEventListener('blur', () => {
-    const hm = normHM(els.composerTime.value);
-    if (hm && hm !== els.composerTime.value) els.composerTime.value = hm;
-    else if (!hm && els.composerTime.value) toast('时间填成 9:30 这样');
-    if (!hm) els.composerTime.value = '';
-    paintComposerRemind();
-  });
   els.composerTime.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      closeComposer();
+      if (els.remindPop && !els.remindPop.hidden) closeRemindPop();
+      else closeComposer();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       submitComposer();
@@ -2132,10 +2353,8 @@ function openComposer(opts) {
   const preferNew = !!(opts && opts.newHeading);
   els.composer.hidden = false;
   els.composerInput.value = '';
-  if (els.composerTime) {
-    els.composerTime.value = '';
-    paintComposerRemind();
-  }
+  state.remindPick = { date: '', hm: '' };
+  paintComposerRemind();
   state.composerOpen = true;
   openComposerMenu(false);
   closeRemindPop();
@@ -2150,10 +2369,8 @@ function closeComposer() {
   els.composer.hidden = true;
   els.composerInput.value = '';
   els.composerNewTitle.value = '';
-  if (els.composerTime) {
-    els.composerTime.value = '';
-    paintComposerRemind();
-  }
+  state.remindPick = { date: '', hm: '' };
+  paintComposerRemind();
   state.composerOpen = false;
   // 收起后把焦点从输入框上摘掉，否则 Esc 之后会留一圈焦点描边
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -3027,8 +3244,7 @@ async function init() {
   render();
   renderClip();
 
-  // 到点提醒：每 15 秒对一次表
-  startRemindWatch();
+  // 到点提醒由主进程守着（窗口收起来后渲染层计时不准），到点推过来再摆现场
 
   setInterval(() => {
     if (state.tab === 'music' && state.now && state.now.status === 'Playing') paintProgress();
@@ -3066,6 +3282,9 @@ async function init() {
   });
 
   api.onMode((payload) => applyModeEvent(payload));
+
+  api.onRemindHit((payload) => fireReminder(payload && payload.items));
+  api.onRemindAction((payload) => handleRemindAction(payload));
 
   api.onOpenSettings(() => openPanel(true));
 

@@ -8,7 +8,7 @@
    ============================================================ */
 
 const {
-  app, BrowserWindow, ipcMain, dialog, Tray, Menu,
+  app, BrowserWindow, ipcMain, dialog, Tray, Menu, Notification,
   nativeImage, nativeTheme, screen, shell, powerMonitor
 } = require('electron');
 const path = require('node:path');
@@ -117,7 +117,10 @@ const state = {
   animating: false,
   seq: 0,
   lastSentSeq: 0,
-  internalMove: false
+  internalMove: false,
+  remindItems: [],       // 当前正在提醒的那几条（「标记完成/稍后」回来时按这个处理）
+  remindTimer: null,     // 主进程侧的到点检查定时器
+  remindFired: {}        // 已提醒过的 key，避免一分钟内反复弹
 };
 
 let win = null;
@@ -584,6 +587,268 @@ function createWindow() {
   win.webContents.on('unresponsive', () => {
     console.error('[renderer unresponsive]');
   });
+}
+
+/* ---------------- 到点提醒的小窗 ----------------
+   为什么单独开一个窗口：主窗口收起时只有 400×40 一条，展开又要等动画，
+   而且它可能被别的窗口压住。这里开一个 420 宽、置顶、不占任务栏的小卡片，
+   屏幕上直接弹出「该做这件事了」，带「标记完成 / 5 分钟后再提醒 / 知道了」。 */
+
+const REMIND_W = 420;
+const REMIND_H_MIN = 142;         // 一条时的高度（再高就空出一大块）
+const REMIND_H_MAX = 236;         // 四条及以上不再长高，列表自己滚
+const REMIND_AUTO_HIDE = 90000;   // 没人理它 90 秒就收起来，系统通知里还留着
+
+let remindWin = null;
+let remindHideTimer = 0;
+
+function remindBounds(count) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const w = Math.min(REMIND_W, Math.max(320, wa.width - 40));
+  /* 高度跟着条数走：一条只有一行字，给 190 会空出一大片 */
+  const n = Math.min(Math.max(Number(count) || 1, 1), 4);
+  const want = REMIND_H_MIN + (n - 1) * 26;
+  const h = Math.min(want, REMIND_H_MAX, Math.max(150, wa.height - 40));
+  return {
+    x: Math.round(wa.x + (wa.width - w) / 2),
+    y: Math.round(wa.y + Math.min(150, Math.round(wa.height * 0.16))),
+    width: w,
+    height: h
+  };
+}
+
+function closeReminderWindow() {
+  clearTimeout(remindHideTimer);
+  remindHideTimer = 0;
+  if (remindWin && !remindWin.isDestroyed()) remindWin.close();
+  remindWin = null;
+}
+
+function notifyReminder(items) {
+  if (!Notification.isSupported()) return;
+  const names = items.map((i) => i.text).filter(Boolean).join('、');
+  const first = items[0] || {};
+  const title = items.length > 1 ? `待办提醒 · ${items.length} 条` : '待办提醒';
+  const body = (names.length > 110 ? `${names.slice(0, 110)}…` : names)
+    + (first.when ? `（${first.when}）` : '');
+  try {
+    const n = new Notification({
+      title,
+      body,
+      icon: path.join(ASSETS, 'icon.png'),
+      silent: false
+    });
+    n.on('click', () => {
+      if (remindWin && !remindWin.isDestroyed()) {
+        remindWin.show();
+        remindWin.moveTop();
+      }
+    });
+    n.show();
+  } catch (err) {
+    console.error('[remind notify]', err);
+  }
+}
+
+function showReminderWindow(items) {
+  const list = (Array.isArray(items) ? items : [])
+    .filter((i) => i && String(i.text || '').trim());
+  if (!list.length) return false;
+  state.remindItems = list;
+
+  const b = remindBounds(list.length);
+  if (remindWin && !remindWin.isDestroyed()) {
+    remindWin.setBounds(b);
+    remindWin.webContents.send('remind:data', { items: list });
+    remindWin.show();
+    remindWin.moveTop();
+  } else {
+    remindWin = new BrowserWindow({
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      title: '待办提醒',
+      icon: path.join(ASSETS, 'icon.png'),
+      webPreferences: {
+        preload: path.join(__dirname, 'preload-reminder.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        spellcheck: false
+      }
+    });
+    remindWin.setAlwaysOnTop(true, 'screen-saver');
+    remindWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    remindWin.loadFile(path.join(APP_DIR, 'renderer', 'reminder.html'));
+    remindWin.webContents.once('did-finish-load', () => {
+      if (!remindWin || remindWin.isDestroyed()) return;
+      remindWin.webContents.send('remind:data', { items: list });
+      remindWin.show();
+      remindWin.moveTop();
+    });
+    remindWin.on('closed', () => { remindWin = null; });
+  }
+
+  clearTimeout(remindHideTimer);
+  remindHideTimer = setTimeout(() => {
+    remindHideTimer = 0;
+    if (remindWin && !remindWin.isDestroyed()) remindWin.close();
+  }, REMIND_AUTO_HIDE);
+
+  notifyReminder(list);
+  return true;
+}
+
+/* ---------------- 到点检查（放在主进程，别指望渲染层） ----------------
+   渲染进程在窗口收进托盘后会被 Chromium 降频，15 秒的 setInterval 可能
+   拖到一分钟才跑一次；这里在主进程里读 md、对齐到整分钟后再查，
+   窗口藏起来、渲染层睡着了也照样提醒。 */
+
+const REMIND_RE_DATE = /\s+((?:\d{4}-)?\d{1,2}-\d{1,2})\s+(\d{1,2}:\d{2})\s*$/;
+const REMIND_RE_TIME = /\s+(\d{1,2}:\d{2})\s*$/;
+const REMIND_STATE = 'remind-state.json';
+
+const p2 = (n) => String(n).padStart(2, '0');
+
+function readRemindState() {
+  try {
+    const raw = fs.readFileSync(path.join(CONFIG_DIR, REMIND_STATE), 'utf8');
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeRemindState(obj) {
+  try {
+    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    const keys = Object.keys(obj);
+    /* 只留最近的 300 条，文件不会越攒越大 */
+    if (keys.length > 300) {
+      keys.sort((a, b) => (obj[a] || 0) - (obj[b] || 0));
+      keys.slice(0, keys.length - 300).forEach((k) => { delete obj[k]; });
+    }
+    fs.writeFileSync(path.join(CONFIG_DIR, REMIND_STATE), JSON.stringify(obj), 'utf8');
+  } catch (err) {
+    console.error('[remind state]', err);
+  }
+}
+
+/* 把「12-15 + 09:30」算成真实时间；认不出来返回 null */
+function parseWhen(dateStr, hmStr) {
+  const hm = String(hmStr || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!hm) return null;
+  const h = Number(hm[1]);
+  const mi = Number(hm[2]);
+  if (h > 23 || mi > 59) return null;
+  const now = new Date();
+  let y = now.getFullYear();
+  let mo = now.getMonth() + 1;
+  let d = now.getDate();
+  const ds = String(dateStr || '').trim();
+  if (ds) {
+    const m = ds.match(/^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$/);
+    if (!m) return null;
+    if (m[1]) y = Number(m[1]);
+    mo = Number(m[2]);
+    d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  }
+  const out = new Date(y, mo - 1, d, h, mi, 0, 0);
+  if (out.getMonth() !== mo - 1 || out.getDate() !== d) return null;
+  return out;
+}
+
+function plainText(s) {
+  return String(s || '')
+    .replace(/^\s*!{1,2}\s*/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .trim();
+}
+
+function checkReminders() {
+  if (!state.settings || state.settings.remind === false) return;
+  const now = new Date();
+  const stamp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), 0, 0);
+  const md = readMd();
+  const lines = String(md.content || '').split(/\r?\n/);
+  const fired = readRemindState();
+  const due = [];
+  let dirty = false;
+
+  lines.forEach((line, index) => {
+    const t = line.match(/^\s*[-*+]\s+\[\s\]\s+(.*)$/);
+    if (!t) return;
+    let body = t[1];
+    let dateStr = '';
+    let hm = '';
+    const md2 = body.match(REMIND_RE_DATE);
+    if (md2) {
+      dateStr = md2[1];
+      hm = md2[2];
+      body = body.slice(0, md2.index);
+    } else {
+      const t2 = body.match(REMIND_RE_TIME);
+      if (!t2) return;
+      hm = t2[1];
+      body = body.slice(0, t2.index);
+    }
+    const when = parseWhen(dateStr, hm);
+    if (!when || when.getTime() !== stamp.getTime()) return;
+    const text = plainText(body);
+    if (!text) return;
+    const key = `${stamp.getFullYear()}-${p2(stamp.getMonth() + 1)}-${p2(stamp.getDate())}`
+      + `|${p2(when.getHours())}:${p2(when.getMinutes())}|${text}`;
+    if (fired[key]) return;
+    fired[key] = Date.now();
+    dirty = true;
+    due.push({
+      line: index,
+      text,
+      when: dateStr ? `${dateStr} ${p2(when.getHours())}:${p2(when.getMinutes())}` : `${p2(when.getHours())}:${p2(when.getMinutes())}`
+    });
+  });
+
+  if (!due.length) return;
+  if (dirty) writeRemindState(fired);
+  state.remindFired = fired;
+
+  showReminderWindow(due);
+  if (win && !win.isDestroyed()) {
+    if (!win.isVisible()) win.showInactive();
+    win.webContents.send('remind:hit', { items: due });
+  }
+}
+
+function startRemindWatch() {
+  if (state.remindTimer) clearTimeout(state.remindTimer);
+  /* 先对齐到下一个整分钟的第 2 秒，之后每 20 秒看一眼 */
+  const delay = 60000 - (Date.now() % 60000) + 2000;
+  const loop = () => {
+    try {
+      checkReminders();
+    } catch (err) {
+      console.error('[remind check]', err);
+    }
+    state.remindTimer = setTimeout(loop, 20000);
+  };
+  state.remindTimer = setTimeout(loop, delay);
 }
 
 /* ---------------- 正在播放 ---------------- */
@@ -1329,6 +1594,21 @@ function registerIpc() {
     if (state.busy) cancelCollapse();
   });
 
+  /* ---------------- 到点提醒：独立小窗 + 系统通知 ----------------
+     卡片那边（渲染层）算出哪几条到点了，把内容递过来；这里负责
+     弹一个置顶的小卡片提醒，同时发一条系统通知做兜底
+     （用户在白板/全屏视频里时，置顶窗可能被系统策略压住）。 */
+  ipcMain.handle('remind:show', (_e, items) => showReminderWindow(items));
+
+  ipcMain.on('remind:act', (_e, kind) => {
+    const list = state.remindItems || [];
+    state.remindItems = [];
+    closeReminderWindow();
+    const action = String(kind || 'dismiss');
+    if (action === 'dismiss') return;
+    if (win && !win.isDestroyed()) win.webContents.send('remind:action', { action, items: list });
+  });
+
   ipcMain.handle('md:read', () => {
     const md = readMd();
     if (state.watchedMd !== md.path) watchMd(md.path);
@@ -1519,6 +1799,7 @@ if (!gotLock) {
     startTopWatch();
     startHoverWatch();
     startUpdateWatch();
+    startRemindWatch();
 
     // 睡眠唤醒 / 远程桌面重连之后，置顶和窗口尺寸都容易丢，各补一次
     powerMonitor.on('resume', () => {

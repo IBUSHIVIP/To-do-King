@@ -14,7 +14,8 @@
   const RE_HTML_HEAD = /^\s*<h([1-6])[^>]*>\s*(.*?)\s*(?:<\/h\1>\s*)?$/i;
   const RE_QUOTE = /^(\s*)>\s?(.*)$/;
   const RE_HR = /^(\s*)(-{3,}|\*{3,}|_{3,})\s*$/;
-  const RE_TIME = /\s(\d{1,2}:\d{2})\s*$/;
+  // 行尾可以是「HH:MM」、「MM-DD HH:MM」或「YYYY-MM-DD HH:MM」
+  const RE_TIME = /\s((?:(\d{4})-)?(\d{1,2})-(\d{1,2})\s+)?(\d{1,2}:\d{2})\s*$/;
 
   function escapeHTML(str) {
     return String(str)
@@ -41,15 +42,18 @@
 
   const PRIORITY_COLORS = { 1: '#ff9f0a', 2: '#ff453a' };
 
-  /** 抽离行尾时间与行首优先级标记 */
+  /** 抽离行尾时间与行首优先级标记；带日期的写法会一起抽出来 */
   function extract(raw) {
     let text = raw;
     let time = '';
+    let date = '';
     let priority = 0;
 
     const t = text.match(RE_TIME);
-    if (t && t.index > 0) {
-      time = t[1];
+    if (t && t.index > 0 && t[5]) {
+      time = t[5];
+      /* date 原样保留用户写的样式：'12-15' 或 '2026-12-15' */
+      if (t[1]) date = t[1].trim();
       text = text.slice(0, t.index).trimEnd();
     }
 
@@ -58,7 +62,7 @@
       priority = p[1].length;
       text = p[2];
     }
-    return { text, time, priority };
+    return { text, time, date, priority };
   }
 
   function parse(markdown) {
@@ -82,13 +86,14 @@
 
       let m = line.match(RE_TASK);
       if (m) {
-        const { text, time, priority } = extract(m[3]);
+        const { text, time, date, priority } = extract(m[3]);
         if (!text.trim()) return;   // 空的 "- [ ] " 不占一行
         nodes.push({
           kind: 'task',
           line: index,
           done: m[2].toLowerCase() === 'x',
           time,
+          date,
           priority,
           color: PRIORITY_COLORS[priority] || '',
           html: inline(text)
@@ -141,11 +146,12 @@
 
       m = line.match(RE_BULLET);
       if (m) {
-        const { text, time, priority } = extract(m[2]);
+        const { text, time, date, priority } = extract(m[2]);
         nodes.push({
           kind: 'bullet',
           line: index,
           time,
+          date,
           priority,
           color: PRIORITY_COLORS[priority] || '',
           html: inline(text)

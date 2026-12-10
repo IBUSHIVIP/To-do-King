@@ -241,23 +241,45 @@
             <button class="composer__ok" id="composerOk" type="button">添加</button>
           </div>
           <div class="composer__hint">
-            <div class="remind" id="composerRemind" title="点一下选提醒时间，到点会把卡片展开提醒你；不填就不提醒">
+            <div class="remind" id="composerRemind" title="点一下选日期和时间，到点会弹窗提醒你">
               <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="8.2"></circle><path d="M12 7.4V12l3 1.8"></path>
               </svg>
               <span>提醒</span>
-              <input type="text" id="composerTime" inputmode="numeric" maxlength="5"
-                     placeholder="--:--" aria-label="提醒时间" autocomplete="off">
+              <input type="text" id="composerTime" readonly placeholder="--:--" aria-label="提醒时间" tabindex="-1">
             </div>
             <span class="composer__tip">Enter 添加 · Esc 取消</span>
           </div>
           <div class="remind-pop" id="remindPop" hidden>
-            <div class="remind-pop__grid" id="remindGrid"></div>
-            <div class="remind-pop__foot">
-              <input id="remindInput" type="text" inputmode="numeric" maxlength="5"
-                     placeholder="H:MM" autocomplete="off">
-              <button id="remindOk" type="button">确定</button>
+            <div class="remind-pop__hd">
+              <button class="remind-pop__nav" id="remindPrev" type="button" aria-label="上个月">‹</button>
+              <span class="remind-pop__month" id="remindMonth"></span>
+              <button class="remind-pop__nav" id="remindNext" type="button" aria-label="下个月">›</button>
+              <button class="remind-pop__today" id="remindToday" type="button">今天</button>
+            </div>
+            <div class="remind-pop__week">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+            </div>
+            <div class="remind-pop__days" id="remindDays"></div>
+            <div class="remind-pop__time">
+              <span class="remind-pop__lb">时间</span>
+              <div class="stepcol">
+                <button class="step" id="remindHUp" type="button" aria-label="加一小时">▲</button>
+                <span class="val" id="remindH">09</span>
+                <button class="step" id="remindHDown" type="button" aria-label="减一小时">▼</button>
+              </div>
+              <span class="colon">:</span>
+              <div class="stepcol">
+                <button class="step" id="remindMUp" type="button" aria-label="加五分钟">▲</button>
+                <span class="val" id="remindM">30</span>
+                <button class="step" id="remindMDown" type="button" aria-label="减五分钟">▼</button>
+              </div>
+              <span class="remind-pop__preview" id="remindPreview"></span>
+            </div>
+            <div class="remind-pop__ft">
+              <button class="remind-pop__clear" id="remindClear" type="button">清除</button>
+              <button class="remind-pop__ok" id="remindOk" type="button">确定</button>
             </div>
           </div>
         </div>
