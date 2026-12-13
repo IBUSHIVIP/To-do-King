@@ -5,29 +5,45 @@
 <title>待办提醒</title>
 <style>
   :root {
+    /* 与主面板同一套语义色，系统深色时自动切换 */
+    --font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
     --bg: #ffffff;
-    --fg: #1b1f27;
-    --dim: rgba(27, 31, 39, .56);
-    --line: rgba(27, 31, 39, .12);
+    --fg: #0d1119;
+    --label-2: rgba(13, 17, 25, .60);
+    --label-3: rgba(13, 17, 25, .50);
+    --line-rgb: 15, 26, 46;
+    --sep: rgba(15, 26, 46, .10);
+    --fill-1: rgba(15, 26, 46, .07);
+    --fill-2: rgba(15, 26, 46, .045);
     --accent: #4c6fff;
-    --accent-soft: rgba(76, 111, 255, .12);
+    --accent-rgb: 76, 111, 255;
+    --accent-fill: color-mix(in srgb, var(--accent) 90%, #000 10%);
+    --accent-text: color-mix(in srgb, var(--accent) 70%, var(--fg));
+    --ease: cubic-bezier(.32, .72, 0, 1);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1c1f26;
-      --fg: #f2f4f8;
-      --dim: rgba(242, 244, 248, .62);
-      --line: rgba(242, 244, 248, .14);
-      --accent-soft: rgba(120, 148, 255, .18);
+      --bg: #1f222a;
+      --fg: #eef1f7;
+      --label-2: rgba(238, 241, 247, .62);
+      --label-3: rgba(238, 241, 247, .46);
+      --line-rgb: 255, 255, 255;
+      --sep: rgba(255, 255, 255, .10);
+      --fill-1: rgba(255, 255, 255, .09);
+      --fill-2: rgba(255, 255, 255, .055);
+      --accent-text: color-mix(in srgb, var(--accent) 55%, var(--fg));
     }
   }
   * { box-sizing: border-box; }
+  *
+  { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
-    font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: var(--font-family);
     background: transparent;
     overflow: hidden;
     user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
   .wrap {
     height: 100%;
@@ -35,50 +51,94 @@
     flex-direction: column;
     gap: 10px;
     padding: 16px 18px 14px;
-    border-radius: 16px;
+    border-radius: 18px;
     background: var(--bg);
     color: var(--fg);
-    border: 1px solid var(--line);
-    box-shadow: 0 18px 46px rgba(0, 0, 0, .26);
-    animation: pop .22s cubic-bezier(.2, .9, .3, 1.2);
+    box-shadow:
+      0 0 0 .5px var(--sep),
+      0 18px 44px -18px rgba(0, 0, 0, .42),
+      0 2px 10px -6px rgba(0, 0, 0, .2);
+    animation: pop .28s var(--ease);
   }
   @keyframes pop {
-    from { opacity: 0; transform: translateY(-8px) scale(.97); }
+    from { opacity: 0; transform: translateY(-8px) scale(.975); }
     to { opacity: 1; transform: none; }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .wrap { animation: none; }
+    * { transition-duration: .01ms !important; }
+  }
+
   .hd { display: flex; align-items: center; gap: 8px; }
   .bell {
     width: 22px; height: 22px; flex: 0 0 auto;
     display: grid; place-items: center;
     border-radius: 7px;
-    background: var(--accent-soft);
+    background: rgba(var(--accent-rgb), .12);
     color: var(--accent);
   }
-  .hd__t { font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: .04em; }
-  .hd__w { margin-left: auto; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  /* 小标题用中性色，彩色的只有铃铛和主按钮 */
+  .hd__t {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--label-2);
+    letter-spacing: .02em;
+  }
+  .hd__w {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--label-3);
+    font-variant-numeric: tabular-nums;
+  }
+
   .list { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
   .item {
     display: flex; align-items: baseline; gap: 8px;
     font-size: 15px; font-weight: 600; line-height: 1.35;
+    letter-spacing: -.005em;
   }
   .item__dot {
     width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
     background: var(--accent); transform: translateY(-3px);
   }
-  .item__when { font-size: 11px; font-weight: 500; color: var(--dim); font-variant-numeric: tabular-nums; }
-  .foot { display: flex; align-items: center; gap: 8px; }
-  .foot .grow { flex: 1 1 auto; font-size: 11px; color: var(--dim); }
-  button {
-    font: inherit; font-size: 12px;
-    padding: 6px 12px; border-radius: 9px; border: 1px solid transparent;
-    cursor: pointer; transition: background .14s, color .14s, border-color .14s;
+  .item__when {
+    font-size: 11.5px; font-weight: 500;
+    color: var(--label-3);
+    font-variant-numeric: tabular-nums;
   }
-  .ghost { background: transparent; color: var(--dim); border-color: var(--line); }
-  .ghost:hover { color: var(--fg); }
-  .soft { background: var(--accent-soft); color: var(--accent); }
-  .soft:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-  .primary { background: var(--accent); color: #fff; }
-  .primary:hover { filter: brightness(1.06); }
+
+  .foot { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding-top: 2px; }
+  /* 条数说明挪到标题行，底部整行留给按钮，窄窗口也不会被挤出界 */
+  .hd__n {
+    font-size: 11.5px;
+    color: var(--label-3);
+    white-space: nowrap;
+  }
+
+  button {
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 11px;
+    border-radius: 9px;
+    border: 0;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .18s var(--ease), color .18s var(--ease), filter .18s var(--ease);
+  }
+  button:focus-visible {
+    outline: 3px solid rgba(var(--accent-rgb), .55);
+    outline-offset: 2px;
+  }
+  /* 三级按钮：plain（次级）/ tinted（次主）/ prominent（主操作） */
+  .ghost { background: var(--fill-2); color: var(--label-2); }
+  .ghost:hover { background: var(--fill-1); color: var(--fg); }
+  .soft { background: rgba(var(--accent-rgb), .12); color: var(--accent-text); }
+  .soft:hover { background: rgba(var(--accent-rgb), .2); }
+  .primary { background: var(--accent-fill); color: #fff; }
+  .primary:hover { filter: brightness(1.08); }
+  .primary:active { filter: brightness(.95); }
 </style>
 </head>
 <body>
@@ -92,14 +152,14 @@
         </svg>
       </span>
       <span class="hd__t">到点提醒</span>
+      <span class="hd__n" id="hint"></span>
       <span class="hd__w" id="when"></span>
     </div>
     <div class="list" id="list"></div>
     <div class="foot">
-      <span class="grow" id="hint"></span>
-      <button class="ghost" id="snooze">5 分钟后再提醒</button>
+      <button class="ghost" id="snooze">5 分钟后</button>
       <button class="soft" id="later">知道了</button>
-      <button class="primary" id="done">标记完成</button>
+      <button class="primary" id="done">完成</button>
     </div>
   </div>
 <script>
@@ -127,9 +187,10 @@
       list.append(row);
     });
     document.getElementById('when').textContent = new Date().toTimeString().slice(0, 5);
+    /* 标题行补一句说明：多条时给条数，单条时给一句提示 */
     document.getElementById('hint').textContent = payload.items.length > 1
-      ? `${payload.items.length} 条待办到点了`
-      : '该去做这件事了';
+      ? `· ${payload.items.length} 条到点`
+      : '· 该去做这件事了';
   }
 
   function act(kind) {

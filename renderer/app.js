@@ -870,7 +870,7 @@ function renderClip() {
   if (sig !== state.clipSig) {
     state.clipSig = sig;
     const keepTop = els.clipScroller.scrollTop;
-    els.clipList.innerHTML = clipGroups(texts, imgs);
+    els.clipList.innerHTML = clipColumns(texts, imgs);
     els.clipScroller.scrollTop = keepTop;
   }
 
@@ -905,18 +905,35 @@ function clipRowHTML(it) {
     </div>`;
 }
 
-/* 文本和图片分两块列，各自的顺序还是「新的在上」 */
-function clipGroups(texts, imgs) {
-  const out = [];
-  if (texts.length) {
-    out.push(`<div class="clipsect">文字 <b>${texts.length}</b></div>`);
-    out.push(texts.map(clipRowHTML).join(''));
-  }
-  if (imgs.length) {
-    out.push(`<div class="clipsect">图片 <b>${imgs.length}</b></div>`);
-    out.push(imgs.map(clipRowHTML).join(''));
-  }
-  return out.join('');
+/* 一条图片记录的卡片：缩略图在上，尺寸 / 体积 / 时间在下 */
+function clipTileHTML(it) {
+  const dim = it.w && it.h ? `${it.w}×${it.h}` : '图片';
+  const tip = `点击把这张图复制回剪贴板 · ${clipSize(it.bytes)}`;
+  return `
+    <div class="cliptile" data-id="${escapeAttr(it.id)}" title="${escapeAttr(tip)}">
+      <span class="cliptile__img">
+        ${it.thumb ? `<img src="${it.thumb}" alt="" draggable="false">` : '<i>无预览</i>'}
+      </span>
+      <span class="cliptile__meta"><b>${dim}</b><i>${clipSize(it.bytes)}</i></span>
+      <span class="cliptile__time">${timeAgo(it.at)}</span>
+      <button class="clip__del cliptile__del" data-act="delclip" title="从历史里删掉这一条">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
+             stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </div>`;
+}
+
+/* 文字和图片分列：左边一列文字，右边一列图片，各自「新的在上」 */
+function clipColumns(texts, imgs) {
+  const col = (title, n, body, empty) => `
+    <div class="clipcol">
+      <div class="clipsect"><span>${title}</span><b>${n}</b></div>
+      ${body || `<p class="clipcol__empty">${empty}</p>`}
+    </div>`;
+  return `<div class="clipcols">
+    ${col('文字', texts.length, texts.map(clipRowHTML).join(''), '复制的文字会进这一列')}
+    ${col('图片', imgs.length, imgs.map(clipTileHTML).join(''), '复制的图片会进这一列')}
+  </div>`;
 }
 
 /* ---------------- 分类切换 ---------------- */
@@ -1208,10 +1225,12 @@ function buildList(nodes, skipGroupLine, active) {
         break;
       }
       case 'task': {
-        const color = n.color || 'var(--accent)';
+        /* 没给这条设过颜色就用中性描边（HIG：主题色留给主操作和状态），
+           只有标题/待办自带颜色时才把圆环染成那个色 */
+        const color = n.color || '';
         out.push(
           `<div class="row${n.done ? ' done' : ''}" data-line="${n.line}" draggable="true" title="${escapeAttr(stripTags(n.html))}">
-             <button class="row__ring" data-act="toggle" style="--ring:${color}" aria-label="切换完成状态"></button>
+             <button class="row__ring" data-act="toggle"${color ? ` style="--ring:${color}"` : ''} aria-label="切换完成状态"></button>
              <div class="row__main"><span class="row__title">${n.html}</span></div>
              ${n.time ? `<span class="row__time">${timeLabel(n)}</span>` : ''}
              <button class="row__del" data-act="del" title="删除这一条">
@@ -2051,7 +2070,8 @@ if (els.hdDel) {
 
 /* 剪贴板：点整行 = 复制回去，点 ✕ = 从历史里删掉 */
 els.clipList.addEventListener('click', async (e) => {
-  const row = e.target.closest('.clip');
+  /* 左列是文字行 .clip，右列是图片卡 .cliptile，两种都要能点 */
+  const row = e.target.closest('.clip, .cliptile');
   if (!row) return;
   const id = row.dataset.id;
   if (e.target.closest('[data-act="delclip"]')) {
