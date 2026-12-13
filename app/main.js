@@ -87,7 +87,8 @@ const DEFAULTS = {
   mdPath: '',
   clipEnabled: true,   // 记录剪贴板历史
   clipImages: true,    // 连图片一起记（存在 data/clips/）
-  clipMax: 60          // 最多保留多少条
+  clipMax: 60,         // 最多保留多少条
+  lastRunVersion: ''   // 上次跑的是哪个版本，升级后第一次启动要顺手清旧安装包
 };
 
 /* 首次运行生成的模板：只放最基础的两个待办，别一上来就塞一堆示例 */
@@ -206,6 +207,46 @@ function readSettings() {
     merged.glassRev = 2;
   }
   return merged;
+}
+
+/* ---------------- 升级后清理旧安装包 ----------------
+   设置里下载的更新包落在 %TEMP%，装完没人管就一直躺着（一个 80 多 MB）。
+   升级到新版本后第一次启动时，把「不是当前版本」的安装包删掉；
+   当前版本那一个留着——万一要重装，不用重新下载 80 MB。 */
+const INSTALLER_RE = /^To-do[\s._-]*King[\s._-]*Setup[\s._-]*(\d+\.\d+\.\d+)[\s._-]*\.exe$/i;
+
+function cleanupOldInstallers() {
+  const dir = app.getPath('temp');
+  const cur = app.getVersion();
+  const removed = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return removed;
+  }
+  for (const name of names) {
+    const m = INSTALLER_RE.exec(name);
+    if (!m || m[1] === cur) continue;
+    try {
+      fs.unlinkSync(path.join(dir, name));
+      removed.push(name);
+    } catch {
+      /* 安装程序还占着句柄，下次启动再清 */
+    }
+  }
+  if (removed.length) console.log('[update] 已清理旧安装包:', removed.join(', '));
+  return removed;
+}
+
+/* 版本号和上次记下的不一样 = 刚升级（或第一次装）到这一版 */
+function markRunVersion() {
+  const cur = app.getVersion();
+  if (state.settings.lastRunVersion === cur) return;
+  state.settings.lastRunVersion = cur;
+  persist();
+  // 延后几秒再删：安装程序常常还在收尾，文件句柄没放开
+  setTimeout(() => cleanupOldInstallers(), 4000);
 }
 
 function persist() {
@@ -1860,6 +1901,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     state.settings = readSettings();
+    markRunVersion();
     loadTheme();
     registerIpc();
     createWindow();
