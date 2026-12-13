@@ -96,6 +96,9 @@ const els = {
   musicPos: $('musicPos'),
   musicDur: $('musicDur'),
   musicSrc: $('musicSrc'),
+  musicLyric: $('musicLyric'),
+  musicLyricIn: $('musicLyricIn'),
+  musicLyricEmpty: $('musicLyricEmpty'),
   musicPlayBtn: $('musicPlayBtn')
 };
 
@@ -129,6 +132,10 @@ const state = {
   tab: 'todo',
   now: null,
   nowAt: 0,
+  lyric: { key: '', lines: [] },
+  lyricIdx: -1,
+  lyricSig: '',
+  dockLyric: '',
   clip: { items: [], max: 60, enabled: true, count: 0 },
   clipSig: '',
   panelOpen: false,
@@ -527,12 +534,19 @@ function fmtTime(sec) {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function paintProgress() {
+/* 当前播放到第几秒：SMTC 每 700ms 给一次，之间用本地时间补，进度条和歌词才不跳 */
+function playPos() {
   const n = state.now || {};
   const dur = Number(n.dur) || 0;
   let pos = Number(n.pos) || 0;
   if (n.status === 'Playing' && state.nowAt) pos += (Date.now() - state.nowAt) / 1000;
-  if (dur > 0) pos = Math.min(pos, dur);
+  return dur > 0 ? Math.min(pos, dur) : Math.max(0, pos);
+}
+
+function paintProgress() {
+  const n = state.now || {};
+  const dur = Number(n.dur) || 0;
+  const pos = playPos();
   const pct = dur > 0 ? Math.min(1, pos / dur) : 0;
   els.musicFill.style.width = `${(pct * 100).toFixed(2)}%`;
   els.musicKnob.style.left = `${(pct * 100).toFixed(2)}%`;
@@ -541,6 +555,139 @@ function paintProgress() {
   // 胶囊底部的细线在音乐分类下画播放进度
   if (state.tab === 'music') els.dockBar.style.width = `${Math.round(pct * 100)}%`;
 }
+
+/* ---------------- 歌词 ----------------
+   时间轴来自后端给的 [[秒, 原文, 译文?]...]，这里只做三件事：
+   找当前行、把面板里的歌词滚到中间、把胶囊里的那行字换掉。 */
+
+function lyricIndex(pos) {
+  const lines = (state.lyric && state.lyric.lines) || [];
+  if (!lines.length) return -1;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (Number(lines[mid][0]) <= pos) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return hit;
+}
+
+/* 面板：整首一次性铺进去，靠 transform 滚，切行不会闪 */
+function buildLyricBody() {
+  const lines = (state.lyric && state.lyric.lines) || [];
+  const sig = `${state.lyric.key}|${lines.length}`;
+  if (sig === state.lyricSig) return;
+  state.lyricSig = sig;
+  state.lyricIdx = -1;
+  els.musicLyricIn.innerHTML = '';
+  lines.forEach((row, i) => {
+    const p = document.createElement('p');
+    p.className = 'lyric-line';
+    p.dataset.i = String(i);
+    const a = document.createElement('span');
+    a.textContent = row[1];
+    p.append(a);
+    if (row[2]) {
+      const b = document.createElement('em');
+      b.textContent = row[2];
+      p.append(b);
+    }
+    els.musicLyricIn.append(p);
+  });
+  els.musicLyric.classList.toggle('is-empty', !lines.length);
+}
+
+function paintLyric() {
+  const lines = (state.lyric && state.lyric.lines) || [];
+  const n = state.now || {};
+  const playing = n.status === 'Playing';
+  const has = !!n.ok && !!(n.title || n.artist);
+
+  if (!lines.length) {
+    els.musicLyric.classList.add('is-empty');
+    els.musicLyricEmpty.textContent = !has ? '暂无歌词'
+      : playing || n.status === 'Paused' ? '这首歌还没找到歌词' : '暂无歌词';
+    setDockLyric(has ? (n.title || n.artist) : '未在播放', !!(playing));
+    return;
+  }
+  els.musicLyric.classList.remove('is-empty');
+
+  const idx = lyricIndex(playPos());
+  if (idx !== state.lyricIdx) {
+    state.lyricIdx = idx;
+    els.musicLyricIn.querySelectorAll('.lyric-line.is-on').forEach((el) => el.classList.remove('is-on'));
+    const cur = els.musicLyricIn.querySelector(`.lyric-line[data-i="${Math.max(0, idx)}"]`);
+    if (cur) cur.classList.add('is-on');
+    /* 面板：让当前行停在中间。当前行是两行高（原文 + 译文），所以按实测位置算，不按固定行高 */
+    const mid = els.musicLyric.clientHeight / 2;
+    const y = idx < 0 || !cur ? 0 : mid - (cur.offsetTop + cur.offsetHeight / 2);
+    els.musicLyricIn.style.transform = `translateY(${y}px)`;
+    setDockLyric(String(lines[Math.max(0, idx)][1] || ''), true);
+  }
+}
+
+/* 胶囊里那行歌词：两层交替做上滑，换句不闪 */
+let dockLyricSlot = 0;
+function setDockLyric(text, playing) {
+  const next = String(text || '');
+  els.dockNow.classList.toggle('is-playing', !!playing);
+  if (next === state.dockLyric) return;
+  state.dockLyric = next;
+  const spans = els.dockNowTitle ? [...els.dockNowTitle.querySelectorAll('.ly')] : [];
+  if (spans.length < 2) return;
+  const cur = spans[dockLyricSlot];
+  const nxt = spans[dockLyricSlot ? 0 : 1];
+  dockLyricSlot = dockLyricSlot ? 0 : 1;
+  const inner = nxt.querySelector('span') || nxt;
+  inner.textContent = next;
+  nxt.classList.remove('is-out', 'is-marquee');
+  nxt.classList.add('is-in');
+  if (cur) {
+    cur.classList.remove('is-in', 'is-marquee');
+    cur.classList.add('is-out');
+    /* 淡出那层清空文字，免得读屏/抓文本时两句话粘在一起 */
+    const old = cur.querySelector('span') || cur;
+    setTimeout(() => {
+      if (cur.classList.contains('is-out')) old.textContent = '';
+    }, 420);
+  }
+  /* 量一下这行到底有多宽：放不下就来回滚，能放下就老实待着。
+     必须等条子布局稳定再量——窗口刚从展开收成吸附时，容器还是 0 或几十像素，
+     这时候量出来的「超出」是假的，会把短句也判成要滚 */
+  setTimeout(() => {
+    if (state.dockLyric !== next || !nxt.classList.contains('is-in')) return;
+    fitDockLyric(nxt, inner);
+  }, 120);
+}
+
+function fitDockLyric(ly, inner) {
+  const box = els.dockNowTitle ? els.dockNowTitle.clientWidth : 0;
+  if (!ly || !inner || box < 100) return;
+  const over = inner.scrollWidth - box;
+  if (over <= 6) {
+    ly.classList.remove('is-marquee');
+    ly.style.removeProperty('--mq-x');
+    ly.style.removeProperty('--mq-dur');
+    return;
+  }
+  const dur = Math.min(26, Math.max(6, (over / 26) * 2 + 3));
+  ly.style.setProperty('--mq-x', `${-over}px`);
+  ly.style.setProperty('--mq-dur', `${dur.toFixed(1)}s`);
+  ly.classList.add('is-marquee');
+}
+
+/* 窗口尺寸变了（展开↔吸附、缩放变化）就重新量一次当前这句 */
+window.addEventListener('resize', () => {
+  if (!els.dockNowTitle) return;
+  const ly = els.dockNowTitle.querySelector('.ly.is-in');
+  if (ly) fitDockLyric(ly, ly.querySelector('span') || ly);
+});
 
 /* ---------------- 设置形态的胶囊 ----------------
    在设置界面收起成小条时，只露三样东西：软件图标（小条左侧常驻）、齿轮、「设置」。
@@ -594,13 +741,15 @@ function refreshDockTitle() {
     : '鼠标移入展开待办';
 }
 
-/* 吸附态切到音乐分类时，用曲目替换待办信息 */
+/* 吸附态切到音乐分类时，用曲目/歌词替换待办信息 */
 function renderDockMusic() {
   const n = state.now || {};
   const playing = n.status === 'Playing';
   const has = !!n.ok && !!(n.title || n.artist);
   els.dockEq.hidden = !playing;
-  els.dockNowTitle.textContent = has ? (n.title || n.artist) : (n.ok ? '未在播放' : '未检测到媒体');
+  /* 文字交给 paintLyric：有歌词滚歌词，没歌词显示歌名 */
+  paintLyric();
+  if (!has && !state.dockLyric) setDockLyric(n.ok ? '未在播放' : '未检测到媒体', false);
   if (n.art) {
     if (els.dockArtImg.getAttribute('src') !== n.art) els.dockArtImg.src = n.art;
     els.dockArtImg.hidden = false;
@@ -627,7 +776,8 @@ function renderMusic() {
     : (ok ? '在任意播放器里放首歌试试' : '点下面的刷新重新扫描系统会话');
 
   if (has && n.app) {
-    els.musicSrc.textContent = `来自 ${n.app} · ${statusText}`;
+    const lv = n.level === 'lossless' ? ' · 无损' : n.level === 'hires' ? ' · Hi-Res' : '';
+    els.musicSrc.textContent = `来自 ${n.app}${lv} · ${statusText}`;
   } else if (ok && Number(n.count) > 0) {
     els.musicSrc.textContent = `检测到 ${n.count} 个会话，都没在播放`;
   } else {
@@ -653,6 +803,7 @@ function renderMusic() {
 
   els.tabDot.hidden = !playing;
 
+  buildLyricBody();
   renderDockMusic();
   paintProgress();
 }
@@ -1020,6 +1171,12 @@ function setTab(tab) {
   render();
   renderClip();
   renderHeader();
+  /* 从别的分类切过来时音乐页刚显示出来，高度还是 0，歌词要重新算一次位置 */
+  if (state.tab === 'music') {
+    state.lyricIdx = -1;
+    buildLyricBody();
+    paintLyric();
+  }
 }
 
 function buildList(nodes, skipGroupLine, active) {
@@ -3247,7 +3404,11 @@ async function init() {
   // 到点提醒由主进程守着（窗口收起来后渲染层计时不准），到点推过来再摆现场
 
   setInterval(() => {
-    if (state.tab === 'music' && state.now && state.now.status === 'Playing') paintProgress();
+    if (state.tab !== 'music') return;
+    const playing = !!(state.now && state.now.status === 'Playing');
+    if (playing) paintProgress();
+    /* 暂停时也走一次：切歌/拖动进度后歌词要重新定位 */
+    if (playing || (state.lyric.lines && state.lyric.lines.length)) paintLyric();
   }, 300);
 
   api.onNow((payload) => {
@@ -3256,6 +3417,25 @@ async function init() {
     renderMusic();
     renderHeader();
   });
+
+  api.onLyric((payload) => {
+    const data = payload || { key: '', lines: [] };
+    state.lyric = { key: data.key || '', lines: Array.isArray(data.lines) ? data.lines : [] };
+    state.lyricIdx = -1;
+    buildLyricBody();
+    paintLyric();
+  });
+
+  /* 窗口刚起来时主进程手里可能已经有歌词了 */
+  if (api.getLyric) {
+    api.getLyric().then((data) => {
+      if (!data || !data.key || !Array.isArray(data.lines) || !data.lines.length) return;
+      state.lyric = { key: data.key, lines: data.lines };
+      state.lyricIdx = -1;
+      buildLyricBody();
+      paintLyric();
+    }).catch(() => {});
+  }
 
   api.onClip((payload) => {
     if (!payload) return;

@@ -406,15 +406,58 @@ html, body {
 .dock__art.has-art i { display: none; }
 
 .dock__nowtitle {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  /* 里层是绝对定位的两行歌词，本身不占宽，得给个明确宽度 */
+  width: 224px;
+  height: 15px;
+  overflow: hidden;
   font-style: normal;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
 }
+/* 两层交替：换句时旧行上移淡出、新行从下升上来 */
+.dock__nowtitle .ly {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 15px;
+  overflow: hidden;
+  white-space: nowrap;
+  transform: translateY(100%);
+  opacity: 0;
+  transition: transform .34s cubic-bezier(.22, .72, .28, 1), opacity .3s ease;
+  will-change: transform, opacity;
+}
+/* 一句太长时在条内来回滚一遍，靠 JS 量宽度决定要不要滚 */
+.dock__nowtitle .ly > span {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+.dock__nowtitle .ly.is-marquee > span {
+  animation: lyricMarquee var(--mq-dur, 9s) ease-in-out infinite alternate;
+}
+/* 滚动时两端淡出，字不会硬邦邦地切在边上 */
+.dock__nowtitle .ly.is-marquee {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 16px), transparent 100%);
+}
+@keyframes lyricMarquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--mq-x, 0px)); }
+}
+.dock__nowtitle .ly.is-in { transform: translateY(0); opacity: 1; }
+.dock__nowtitle .ly.is-out {
+  transform: translateY(-100%);
+  opacity: 0;
+  transition: transform .34s cubic-bezier(.4, 0, .62, 1), opacity .24s ease;
+}
+/* 暂停时歌词压暗一点，别再跳动 */
+.card[data-tab="music"] .dock__now:not(.is-playing) .dock__nowtitle .ly { color: var(--text-dim); }
 .card[data-tab="music"] .dock__eq { margin-left: 2px; }
 
 /* 胶囊里的“正在播放”跳动小条 */
@@ -628,9 +671,9 @@ html, body {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 108px;
-  height: 108px;
-  margin-top: 4px;
+  width: 92px;
+  height: 92px;
+  margin-top: 2px;
   overflow: hidden;
   border-radius: 26px;
   background:
@@ -687,7 +730,7 @@ html, body {
 .music__title {
   flex: 0 0 auto;
   max-width: 100%;
-  margin-top: 14px;
+  margin-top: 11px;
   font-size: 15.5px;
   font-weight: 700;
   line-height: 1.3;
@@ -711,12 +754,99 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* 歌词：三行窗口，当前行停在中间，上下淡出 */
+.music__lyric {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 90px;
+  margin-top: 8px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 24%, #000 76%, transparent 100%);
+}
+.music__lyricin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transition: transform .42s cubic-bezier(.28, .72, .3, 1);
+  will-change: transform;
+}
+.lyric-line {
+  min-height: 30px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--text-faint);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: color .32s, opacity .32s, font-weight .32s;
+  opacity: .5;
+}
+.lyric-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lyric-line em {
+  flex: 0 0 auto;
+  max-width: 46%;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 当前句最该读清：竖着排，原文一行、译文一行，长句允许折行不被切 */
+.lyric-line.is-on {
+  height: auto;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 4px;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  opacity: 1;
+}
+.lyric-line.is-on span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: 100%;
+}
+.lyric-line.is-on em {
+  max-width: 100%;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  font-weight: 400;
+  font-size: 10.5px;
+}
+.music__lyricempty {
+  display: none;
+  margin: 0;
+  height: 90px;
+  line-height: 90px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  text-align: center;
+}
+.music__lyric.is-empty .music__lyricin { display: none; }
+.music__lyric.is-empty .music__lyricempty { display: block; }
+
 .music__prog {
   flex: 0 0 auto;
   position: relative;
   width: 100%;
   height: 4px;
-  margin-top: 18px;
+  margin-top: 14px;
   border-radius: 3px;
   background: rgba(var(--line-rgb), .12);
   cursor: pointer;

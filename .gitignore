@@ -11,6 +11,7 @@ release/
 config/settings.json
 config/theme.json
 config/remind-state.json
+config/lyrics-cache.json
 data/
 
 # 系统 / 编辑器

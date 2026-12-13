@@ -18,6 +18,8 @@ const { spawn } = require('node:child_process');
 const theme = require('./theme');
 const { NowPlaying } = require('./now-playing');
 const { ClipboardHistory } = require('./clipboard-history');
+const { QingtingSession } = require('./qingting');
+const { Lyrics } = require('./lyrics');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
 const APP_DIR = path.join(__dirname, '..');
@@ -128,6 +130,11 @@ let tray = null;
 let nowPlaying = null;
 let clipHistory = null;
 const CLIP_FILE = path.join(DATA_DIR, 'clipboard.json');
+/* 播放详情 / 歌词：青听音乐把完整曲目写在它自己的会话文件里，
+   SMTC 只给一个应用名，靠这一份补齐歌名歌手专辑封面 */
+let qingting = null;
+let lyrics = null;
+const lyricState = { key: '', lines: [] };
 
 /* ---------------- 目录 / 设置 ---------------- */
 
@@ -855,13 +862,76 @@ function startRemindWatch() {
 
 const NOW_IDLE_MS = Number(process.env.TK_NOW_IDLE) || 10 * 60 * 1000;   // 十分钟没有任何媒体会话就让监听进程休眠（TK_NOW_IDLE 可调小，调试用）
 
+/* 用青听音乐自己的会话文件补全曲目信息。
+   SMTC 在这个播放器上只上报应用名（Title=「青听音乐」、Artist/Album 全空），
+   所以只要当前会话是它，就以文件里的为准；换用别的播放器时原样返回。 */
+function enrichNow(data) {
+  if (!data || typeof data !== 'object') return data;
+  const isQt = /qingmusic/i.test(String(data.aumid || '')) || data.app === '青听音乐';
+  const snap = isQt && qingting ? qingting.read() : null;
+
+  if (!snap || !snap.song) {
+    if (lyricState.key) {
+      lyricState.key = '';
+      lyricState.lines = [];
+      send('ui:lyric', { key: '', lines: [] });
+    }
+    data.lyricKey = '';
+    return data;
+  }
+
+  const song = snap.song;
+  data.title = song.name || data.title;
+  data.artist = song.artist || '';
+  data.album = song.album || '';
+  data.level = song.level || '';
+  data.source = song.source || '';
+  data.rid = song.rid || '';
+  if (song.duration) data.dur = song.duration;
+  /* 进度：SMTC 的 700ms 一帧更细，拿不到具体位置时才用文件里的 */
+  if (!(Number(data.pos) > 0) && Number(snap.progress) > 0) data.pos = Math.round(snap.progress * 10) / 10;
+  data.key = `qt:${song.rid}|${song.name}|${song.artist}`;
+  if (!data.status || data.status === 'Closed') data.status = 'Playing';
+
+  /* 封面：缓存命中就这一帧带上；没命中后台下载，下完再补一帧 */
+  const art = qingting.art(song.cover, (dataUrl, url) => {
+    if (!dataUrl || url !== song.cover) return;
+    if (!nowPlaying) return;
+    const cur = nowPlaying.get();
+    if (!cur || cur.key !== data.key) return;
+    cur.art = dataUrl;
+    send('ui:now', cur);
+  });
+  if (art) data.art = art;
+
+  /* 歌词：换曲就换 key，缓存里有同步给，没有就等拉回来再推 */
+  const track = { rid: song.rid, title: song.name, artist: song.artist };
+  const key = lyrics ? lyrics.keyOf(track) : '';
+  data.lyricKey = key;
+  if (key !== lyricState.key) {
+    lyricState.key = key;
+    lyricState.lines = (lyrics && lyrics.get(track)) || [];
+    send('ui:lyric', { key, lines: lyricState.lines });
+  }
+  return data;
+}
+
 function startNowPlaying() {
+  qingting = new QingtingSession();
+  lyrics = new Lyrics(path.join(CONFIG_DIR, 'lyrics-cache.json'), (key, lines) => {
+    /* 拉回来了，如果还是这首就把歌词补推一帧 */
+    if (key !== lyricState.key) return;
+    lyricState.lines = lines;
+    send('ui:lyric', { key, lines });
+  });
+
   nowPlaying = new NowPlaying({
     scriptPath: path.join(SCRIPT_DIR, 'now-playing.ps1'),
     controlPath: path.join(SCRIPT_DIR, 'now-control.ps1'),
     onUpdate: (data) => {
       // 只要还看得到会话（不管在放还是暂停），就认为“有人在用媒体”
       if (data && Number(data.count) > 0) state.nowSessionAt = Date.now();
+      enrichNow(data);
       send('ui:now', data);
     }
   });
@@ -1701,6 +1771,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('now:get', () => (nowPlaying ? nowPlaying.get() : null));
+  ipcMain.handle('lyric:get', () => ({ key: lyricState.key, lines: lyricState.lines }));
 
   /* 音乐页一打开就叫一声：万一监听进程空闲休眠了，这里立刻叫醒，
      两分钟内不因“没会话”再睡回去（够用户翻页、听完一首） */

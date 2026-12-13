@@ -31,7 +31,10 @@
           <img id="dockArtImg" alt="" hidden>
           <i id="dockArtPh">♪</i>
         </span>
-        <i class="dock__nowtitle" id="dockNowTitle">未在播放</i>
+        <i class="dock__nowtitle" id="dockNowTitle">
+          <b class="ly is-in"><span></span></b>
+          <b class="ly"><span></span></b>
+        </i>
       </span>
       <span class="dock__eq" id="dockEq" hidden><i></i><i></i><i></i></span>
       <!-- 切到剪贴板分类后，胶囊里显示记录条数和最近一条 -->
@@ -161,6 +164,10 @@
           </div>
           <h2 class="music__title" id="musicTitle">未在播放</h2>
           <p class="music__sub" id="musicSub">在任意播放器里放首歌试试</p>
+          <div class="music__lyric" id="musicLyric">
+            <div class="music__lyricin" id="musicLyricIn"></div>
+            <p class="music__lyricempty" id="musicLyricEmpty">暂无歌词</p>
+          </div>
           <div class="music__prog" id="musicProg" title="点击跳转">
             <i id="musicFill"></i>
             <b class="music__knob" id="musicKnob"></b>

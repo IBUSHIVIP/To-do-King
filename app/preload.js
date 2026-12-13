@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('todoApi', {
     ipcRenderer.invoke('now:control', action, aumid || '', position || 0),
   refreshNow: () => ipcRenderer.invoke('now:refresh'),
   ensureNow: () => ipcRenderer.invoke('now:ensure'),
+  getLyric: () => ipcRenderer.invoke('lyric:get'),
 
   /* 剪贴板历史 */
   getClip: () => ipcRenderer.invoke('clip:list'),
@@ -70,6 +71,7 @@ contextBridge.exposeInMainWorld('todoApi', {
   version: () => ipcRenderer.invoke('app:version'),
 
   onNow: (cb) => ipcRenderer.on('ui:now', (_e, data) => cb(data)),
+  onLyric: (cb) => ipcRenderer.on('ui:lyric', (_e, data) => cb(data)),
 
   onClip: (cb) => ipcRenderer.on('ui:clip', (_e, data) => cb(data)),
 
