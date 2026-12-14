@@ -1375,6 +1375,12 @@ async function downloadUpdate() {
   return Object.assign({}, upd, { supported: canUpdate() });
 }
 
+/* 装更新包：装好的版本走静默覆盖安装，不再弹安装向导。
+   /S          —— NSIS 静默模式，所有页面跳过，直接装
+   --force-run —— 装完自动把新版本拉起来（electron-builder 的静默安装默认不启动）
+   /D=<目录>   —— 装回当前 exe 所在目录，覆盖旧文件；NSIS 规定 /D 必须放最后且不能带引号，
+                  所以这里用 windowsVerbatimArguments 自己拼命令行，Node 就不会再套一层引号
+                  （/D 一旦被引号包住，安装器会把引号当成路径的一部分，装到错误的目录去）。 */
 function installUpdate() {
   if (!upd.file || !fs.existsSync(upd.file)) return { ok: false, error: '安装包还没下载好' };
   // 绿色版是临时目录里跑起来的副本，只能把下载好的 exe 交给用户自己替换
@@ -1382,25 +1388,62 @@ function installUpdate() {
     shell.showItemInFolder(upd.file);
     return { ok: true, manual: true };
   }
+
+  let silent = false;
+  let dir = '';
+  if (app.isPackaged) {
+    dir = path.dirname(process.execPath);
+    try {
+      fs.accessSync(dir, fs.constants.W_OK);
+      silent = true;
+    } catch {
+      // 装在 Program Files 这类没写权限的位置，静默装一定失败，退回向导模式
+      silent = false;
+    }
+  }
+  // 安装包路径本身带空格时 verbatim 拼不出能跑的启动命令，直接退回向导
+  if (silent && upd.file.includes(' ')) silent = false;
+
+  let quitTimer = null;
   try {
-    const child = spawn(upd.file, [], { detached: true, stdio: 'ignore' });
+    let child;
+    if (silent) {
+      // file 不能带引号：verbatim 模式下 Node 原样写进命令行，加引号子进程反而找不到
+      child = spawn(upd.file, ['/S', '--force-run', `/D=${dir}`], {
+        detached: true,
+        stdio: 'ignore',
+        windowsVerbatimArguments: true
+      });
+    } else {
+      // 开发态或目录不可写：交给安装向导，用户自己点
+      child = spawn(upd.file, [], { detached: true, stdio: 'ignore' });
+    }
+    child.on('error', () => {
+      // 静默这条路没起来（路径怪、被杀软拦等），退到向导模式，别让用户以为装完了
+      if (quitTimer) clearTimeout(quitTimer);
+      try {
+        const alt = spawn(upd.file, [], { detached: true, stdio: 'ignore' });
+        alt.unref();
+      } catch { /* 连向导都拉不起来就只能让用户自己去临时目录点 */ }
+    });
     child.unref();
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
   // 安装程序会替换程序目录，先把本进程退掉，避免「文件被占用」
-  setTimeout(() => {
+  quitTimer = setTimeout(() => {
     state.isQuitting = true;
     app.quit();
-  }, 900);
-  return { ok: true };
+  }, silent ? 700 : 900);
+  return { ok: true, silent };
 }
 
 function startUpdateWatch() {
   if (!canUpdate() || state.settings.autoUpdate === false) return;
+  // 启动就看一眼：等窗口和图都画完（3 秒），有新版会直接冒出来，不用等人翻设置页
   setTimeout(() => {
     if (state.settings && state.settings.autoUpdate !== false) checkUpdate();
-  }, 8000);
+  }, 3000);
   setInterval(() => {
     if (state.settings && state.settings.autoUpdate !== false) checkUpdate();
   }, UPDATE_INTERVAL);

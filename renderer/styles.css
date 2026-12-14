@@ -318,6 +318,21 @@ html, body {
 
 .dock__ring { display: flex; flex: 0 0 auto; }
 
+/* 自动检查到新版本：吸附态的图标外圈套一圈主题色，轻微呼吸，收起时也能看见 */
+.card[data-upd="1"] .dock__logo {
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--line-rgb), .10),
+    0 0 0 2px rgba(var(--accent-rgb), .5);
+  animation: updPulse 2s var(--ease) infinite;
+}
+@keyframes updPulse {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(var(--line-rgb), .10), 0 0 0 2px rgba(var(--accent-rgb), .38); }
+  50%      { box-shadow: inset 0 0 0 1px rgba(var(--line-rgb), .10), 0 0 0 3px rgba(var(--accent-rgb), .62); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card[data-upd="1"] .dock__logo { animation: none; }
+}
+
 .dock__txt {
   display: flex;
   align-items: baseline;
@@ -636,6 +651,29 @@ html, body {
   gap: 6px;
   flex: 0 0 auto;
 }
+
+/* 有新版本才冒出来的小胶囊：淡主题色底，点一下跳到设置里的「更新」 */
+.hd__upd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), .13);
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.hd__upd[hidden] { display: none; }
+.hd__upd:hover { background: rgba(var(--accent-rgb), .22); }
+.hd__upd:active { transform: scale(.97); }
 
 .progress { position: relative; display: grid; place-items: center; padding-top: 2px; }
 .card[data-tab="music"] .progress,

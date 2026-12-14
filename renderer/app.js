@@ -15,6 +15,8 @@ const els = {
   hdDel: $('hdDel'),
   hdSub: $('hdSub'),
   hdArc: $('hdArc'),
+  hdUpd: $('hdUpd'),
+  hdUpdTxt: $('hdUpdTxt'),
   progress: $('progress'),
   dock: $('dock'),
   dockCount: $('dockCount'),
@@ -3279,7 +3281,7 @@ function buildPanel() {
   const updNote = document.createElement('div');
   updNote.className = 'note';
   updNote.textContent =
-    '有新版本时只会提示你，装不装由你决定；安装版会直接调起安装向导，绿色版下载完给你打开文件夹、自己替换 exe。todos.md 和 config 都存在用户数据目录里，升级、重装都不会动它。';
+    '开启后每次启动都会自动查一次，六小时后再查一次；查到只提示，装不装由你决定。安装版点「安装」会静默覆盖原目录（不弹安装向导），装完自动打开新版本；绿色版下载完给你打开文件夹、自己替换 exe。todos.md 和 config 都存在用户数据目录里，升级、重装都不会动它。';
   body.append(updNote);
 
   updateEls = { status: updStatus, btn: updBtn };
@@ -3291,6 +3293,7 @@ function buildPanel() {
       const res = await api.installUpdate();
       if (!res || !res.ok) toast((res && res.error) || '启动安装程序失败');
       else if (res.manual) toast('把新 exe 拖到原位置替换即可，todos.md 不会动');
+      else if (res.silent) toast('正在静默安装，装完会自动打开新版本');
       else toast('正在退出并启动安装向导');
       return;
     }
@@ -3320,9 +3323,27 @@ function buildPanel() {
 
 let updateEls = {};
 
+/* 有新版本就冒头：展开态头上一个小胶囊，吸附态给图标套圈，
+   这样不开设置也知道该升级了。不依赖设置页是否已经建好。 */
+function paintUpdHint() {
+  const u = state.update || { state: 'idle' };
+  const hasNew = u.state === 'available' || u.state === 'ready';
+  if (els.hdUpd) {
+    els.hdUpd.hidden = !hasNew;
+    if (hasNew) {
+      els.hdUpdTxt.textContent = u.state === 'ready' ? '待安装' : '新版本';
+      els.hdUpd.title =
+        u.state === 'ready' ? `v${u.version} 已下载，点这里安装` : `发现新版本 v${u.version}，点这里更新`;
+    }
+  }
+  if (els.card) els.card.dataset.upd = hasNew ? '1' : '0';
+}
+
 function paintUpdate() {
+  paintUpdHint();
   if (!updateEls.btn) return;
   const u = state.update || { state: 'idle' };
+
   const btn = updateEls.btn;
   const st = updateEls.status;
   btn.hidden = false;
@@ -3361,7 +3382,7 @@ function paintUpdate() {
         st.textContent = `v${u.version} 已下载。点右边打开所在文件夹，退出本程序后用新文件替换原 exe，数据不受影响。`;
         btn.textContent = '打开文件夹';
       } else {
-        st.textContent = `v${u.version} 已下载完成，点右边安装：会先退出本程序，再启动安装向导。`;
+        st.textContent = `v${u.version} 已下载完成，点右边安装：直接覆盖原目录，不弹安装向导，装完自动打开新版本。`;
         btn.textContent = '安装并重启';
       }
       break;
@@ -3373,6 +3394,20 @@ function paintUpdate() {
       st.textContent = '还没检查过，可以手动查一次。';
       btn.textContent = '检查更新';
   }
+}
+
+/* 头上那个「新版本」胶囊：点一下直接进设置，并滚到「更新」那一节 */
+if (els.hdUpd) {
+  els.hdUpd.addEventListener('click', () => {
+    if (!state.panelOpen) openPanel(true);
+    const jump = () => {
+      const sec = els.panelBody.querySelector('.sect[data-sect="update"]');
+      if (!sec) return;
+      els.panelBody.scrollTo({ top: Math.max(0, sec.offsetTop - 10), behavior: 'smooth' });
+      releaseOutlineLock();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(jump));
+  });
 }
 
 /* 开机自启动：读的是系统「启动」文件夹里的快捷方式，不是本地配置 */
@@ -3405,6 +3440,7 @@ async function init() {
   const data = await api.init();
   state.version = data.version || '';
   state.update = data.update || null;
+  paintUpdHint();
   const verEl = document.getElementById('panelVer');
   if (verEl) verEl.textContent = 'v' + (state.version || '—');
   state.md = data.md;
