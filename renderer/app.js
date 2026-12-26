@@ -127,6 +127,7 @@ const state = {
   theme: null,
   geometry: { zoom: 1, padx: 14, padt: 8, padb: 10, openH: 552 },
   md: { path: '', content: '' },
+  paths: null,            // { base, userdata, inInstallDir }：数据目录 / 内核缓存目录
   nodes: [],
   sections: [],
   group: null,
@@ -3244,6 +3245,78 @@ function buildPanel() {
   pathRow.append(pl, pr);
   body.append(pathRow);
 
+  /* 数据目录：1.13.0 起 data / config / userdata 都在 exe 旁边，备份就是复制这个文件夹 */
+  const dirRow = document.createElement('div');
+  dirRow.className = 'set set--wide';
+  const dirLabel = document.createElement('span');
+  dirLabel.className = 'set__label';
+  dirLabel.textContent = '数据目录';
+  const dirRight = document.createElement('div');
+  dirRight.className = 'pathrow';
+  const dirText = document.createElement('span');
+  dirText.className = 'path';
+  dirText.textContent = (state.paths && state.paths.base) || '—';
+  dirText.title = dirText.textContent;
+  const openDir = document.createElement('button');
+  openDir.className = 'minibtn';
+  openDir.type = 'button';
+  openDir.textContent = '打开';
+  openDir.title = '在资源管理器里打开数据目录';
+  openDir.addEventListener('click', async () => {
+    await api.revealData();
+    toast('已打开数据目录');
+  });
+  dirRight.append(dirText, openDir);
+  dirRow.append(dirLabel, dirRight);
+  body.append(dirRow);
+
+  /* 缓存：Chromium 内核的 Cache / GPUCache / Code Cache，删了只会重新生成 */
+  const cacheRow = document.createElement('div');
+  cacheRow.className = 'set set--wide';
+  const cacheLabel = document.createElement('span');
+  cacheLabel.className = 'set__label';
+  cacheLabel.textContent = '缓存';
+  const cacheRight = document.createElement('div');
+  cacheRight.className = 'pathrow';
+  const cacheText = document.createElement('span');
+  cacheText.className = 'path path--num';
+  cacheText.textContent = '统计中…';
+  cacheText.title = '浏览器内核的临时文件，随时可以清';
+  const clearCacheBtn = document.createElement('button');
+  clearCacheBtn.className = 'minibtn';
+  clearCacheBtn.type = 'button';
+  clearCacheBtn.textContent = '清理';
+  cacheRight.append(cacheText, clearCacheBtn);
+  cacheRow.append(cacheLabel, cacheRight);
+  body.append(cacheRow);
+
+  const paintCache = (stats) => {
+    const t = (stats && stats.totals) || { data: 0, config: 0, cache: 0 };
+    cacheText.textContent = clipSize(t.cache);
+    dirText.textContent = (stats && stats.base) || dirText.textContent;
+    dirText.title = dirText.textContent;
+  };
+  api.paths().then((stats) => {
+    state.paths = Object.assign({}, state.paths, stats);
+    paintCache(stats);
+  }).catch(() => {
+    cacheText.textContent = '—';
+  });
+  clearCacheBtn.addEventListener('click', async () => {
+    clearCacheBtn.disabled = true;
+    const res = await api.clearCache();
+    clearCacheBtn.disabled = false;
+    paintCache(res);
+    toast(res && res.freed > 0 ? `已清理 ${clipSize(res.freed)} 缓存` : '没有可清理的缓存');
+  });
+
+  const dirNote = document.createElement('div');
+  dirNote.className = 'note';
+  dirNote.textContent =
+    '数据、设置和内核缓存都在这个目录（userdata/ 是 Chromium 的缓存）；备份直接复制整个目录，' +
+    '升级安装会先把数据暂存一份，装完自动搬回来。';
+  body.append(dirNote);
+
   /* ------- 更新 ------- */
   body.append(sectionTitle('更新', 'update'));
 
@@ -3281,7 +3354,7 @@ function buildPanel() {
   const updNote = document.createElement('div');
   updNote.className = 'note';
   updNote.textContent =
-    '开启后每次启动都会自动查一次，六小时后再查一次；查到只提示，装不装由你决定。安装版点「安装」会静默覆盖原目录（不弹安装向导），装完自动打开新版本；绿色版下载完给你打开文件夹、自己替换 exe。todos.md 和 config 都存在用户数据目录里，升级、重装都不会动它。';
+    '开启后每次启动都会自动查一次，六小时后再查一次；查到只提示，装不装由你决定。安装版点「安装」会静默覆盖原目录（不弹安装向导），装完自动打开新版本；绿色版下载完给你打开文件夹、自己替换 exe。数据在数据目录（exe 旁边）里，升级前会先暂存一份，装完自动搬回来。';
   body.append(updNote);
 
   updateEls = { status: updStatus, btn: updBtn };
@@ -3444,6 +3517,7 @@ async function init() {
   const verEl = document.getElementById('panelVer');
   if (verEl) verEl.textContent = 'v' + (state.version || '—');
   state.md = data.md;
+  state.paths = data.paths || null;
   state.autoStart = !!data.autoStart;
   applyTheme(data.theme);
   applySettings(data.settings);

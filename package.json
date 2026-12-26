@@ -1,7 +1,7 @@
 {
   "name": "todo-king",
   "productName": "To-do King",
-  "version": "1.12.2",
+  "version": "1.13.0",
   "description": "顶部吸附式灵动岛桌面待办组件，内容来自本地 .md，附带正在播放面板",
   "main": "app/main.js",
   "author": "wangzhanjie",
@@ -60,6 +60,7 @@
       "shortcutName": "To-do King",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
       "artifactName": "To-do King-Setup-${version}.${ext}"
     },
     "portable": {

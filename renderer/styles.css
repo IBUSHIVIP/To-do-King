@@ -2544,8 +2544,14 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  direction: rtl;
+  direction: rtl;      /* 路径从尾部截断：先看到文件/目录名，而不是盘符 */
   text-align: left;
+}
+
+/* 数字（缓存大小之类）不能用 rtl，否则「8.4 MB」会排成「MB 8.4」 */
+.pathrow .path--num {
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 次操作按钮（tinted）：淡填充 + 主文字色。强调色只留给真正的主操作，

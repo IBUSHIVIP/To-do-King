@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('todoApi', {
   getAutoStart: () => ipcRenderer.invoke('app:autostart-get'),
   setAutoStart: (on) => ipcRenderer.invoke('app:autostart-set', !!on),
 
+  /* 数据目录 / 缓存 */
+  paths: () => ipcRenderer.invoke('app:paths'),
+  revealData: () => ipcRenderer.invoke('app:reveal-data'),
+  clearCache: () => ipcRenderer.invoke('app:clear-cache'),
+
   /* 主题 */
   updateTheme: (patch) => ipcRenderer.invoke('theme:update', patch),
   readTheme: () => ipcRenderer.invoke('theme:read'),

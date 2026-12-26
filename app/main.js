@@ -20,6 +20,7 @@ const { NowPlaying } = require('./now-playing');
 const { ClipboardHistory } = require('./clipboard-history');
 const { QingtingSession } = require('./qingting');
 const { Lyrics } = require('./lyrics');
+const paths = require('./paths');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
 const APP_DIR = path.join(__dirname, '..');
@@ -27,14 +28,51 @@ const APP_DIR = path.join(__dirname, '..');
    此时 process.execPath 指向临时目录，真正的 exe 位置由这两个环境变量给出 */
 const PORTABLE_DIR = process.env.PORTABLE_EXECUTABLE_DIR || '';
 const PORTABLE_EXE = process.env.PORTABLE_EXECUTABLE_FILE || '';
-/* 数据根（开发时=项目根；绿色版=exe 旁边；安装版=用户数据目录）
-   安装版必须放 %APPDATA%：程序目录在升级安装时会被整体替换，
-   todos.md 放里面会被连带抹掉；绿色版反过来，数据要跟着 exe 走。 */
-const BASE_DIR = app.isPackaged
-  ? (PORTABLE_DIR || app.getPath('userData'))
-  : APP_DIR;
 /* 真实可执行文件路径：开机自启的快捷方式要指向它，不能指到临时目录 */
 const REAL_EXE = PORTABLE_EXE || process.execPath;
+
+/* ---------------- 数据根：整个软件一个文件夹 ----------------
+   1.13.0 起不再往 %APPDATA% 里散东西：安装版把 data/、config/ 和 Chromium 的
+   userdata/（Cache、GPUCache、Code Cache 这些）全都放在 exe 旁边的文件夹里。
+   软件装在哪，数据就在哪，搬走整个目录就是完整备份。
+   唯一例外是装到 Program Files 这类没写权限的位置，只能退回 %APPDATA%
+   （否则连设置都存不下来），此时行为与 1.12.x 一致。 */
+const LEGACY_BASE = path.join(app.getPath('appData'), 'To-do King'); // 1.6.0–1.12.x 的安装版数据目录
+/* exe 所在目录（安装版=程序目录；绿色版=真身目录）：搬迁、静默安装都要用它 */
+const EXE_DIR = path.dirname(REAL_EXE);
+
+function isWritable(dir) {
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let BASE_DIR;
+let BASE_IS_EXE_DIR = false;   // 数据是否跟着 exe 走（决定升级/迁移的整套逻辑）
+if (!app.isPackaged) {
+  BASE_DIR = APP_DIR;              // 开发时=项目根
+} else if (isWritable(EXE_DIR)) {
+  BASE_DIR = EXE_DIR;              // 安装版 / 绿色版=exe 旁边
+  BASE_IS_EXE_DIR = true;
+} else {
+  BASE_DIR = LEGACY_BASE;          // 装到只读目录才退回 %APPDATA%
+}
+
+/* Chromium 自己的缓存目录（Cache / GPUCache / Code Cache / Local Storage…）
+   默认在 userData 里；挪到 <数据根>\userdata，缓存也就不会再留在 %APPDATA%。
+   必须在 app ready 之前改，晚一步 Chromium 就按老路径建好了。 */
+const USERDATA_DIR = path.join(BASE_DIR, 'userdata');
+if (app.isPackaged && BASE_IS_EXE_DIR) {
+  try {
+    app.setPath('userData', USERDATA_DIR);
+    app.setPath('sessionData', USERDATA_DIR);   // Electron 21+ 的缓存路径从这里派生
+  } catch (err) {
+    console.error('[paths] userData 改到安装目录失败', err);
+  }
+}
 
 const DATA_DIR = path.join(BASE_DIR, 'data');
 const CONFIG_DIR = path.join(BASE_DIR, 'config');
@@ -144,35 +182,67 @@ function ensureDirs() {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
 }
 
-/* 1.6.0 之前，安装版把 data/ 放在程序目录里，升级安装会连目录一起换掉。
-   现在数据搬到 %APPDATA%，这里做一次性搬迁：新位置没有、老位置有，就复制过去
-   （只复制不删除，万一用户还想从老目录里捞东西也还在）。 */
-function migrateDataDir() {
-  if (!app.isPackaged || PORTABLE_DIR) return;
-  const oldBase = path.dirname(process.execPath);
-  if (!oldBase || path.resolve(oldBase) === path.resolve(BASE_DIR)) return;
-  const oldMd = path.join(oldBase, 'data', 'todos.md');
-  const newMd = path.join(DATA_DIR, 'todos.md');
-  if (!fs.existsSync(oldMd) || fs.existsSync(newMd)) return;
-  try {
-    fs.mkdirSync(BASE_DIR, { recursive: true });
-    fs.cpSync(path.join(oldBase, 'data'), DATA_DIR, { recursive: true });
-    const oldCfg = path.join(oldBase, 'config');
-    if (fs.existsSync(oldCfg)) fs.cpSync(oldCfg, CONFIG_DIR, { recursive: true });
-    console.log('[migrate] 已把旧目录的数据搬到', BASE_DIR);
-  } catch (err) {
-    console.error('[migrate] 搬迁失败', err);
-  }
+/* ---------------- 数据搬迁 / 清理 / 升级保底 ----------------
+   1.13.0 的数据根改成「exe 旁边」，牵扯三件必须按顺序做的事：
+   ① 升级安装前先把 data/ config/ 抄到 %TEMP% 暂存（NSIS 会把整个安装目录删掉）；
+   ② 新版本第一次启动，把暂存的数据搬回原位；
+   ③ 老版本留在 %APPDATA%\To-do King 的数据搬过来之后，把这个目录清掉。 */
+
+/* 暂存目录：%TEMP%\To-do King\keep（安装包也放同级的 update\） */
+const TEMP_ROOT = path.join(app.getPath('temp'), 'To-do King');
+const KEEP_DIR = path.join(TEMP_ROOT, 'keep');
+
+function copyDirIfExists(from, to) {
+  return paths.copyDirIfExists(from, to);
 }
 
-/* 老版本存下来的 mdPath 一般在程序目录里，数据搬走后要把它改到新位置 */
+/* 升级/覆盖安装前调用：把用户数据抄到暂存目录，装完由新版本自己搬回来。 */
+function snapshotBeforeUpdate() {
+  if (!app.isPackaged || !BASE_IS_EXE_DIR) return false;
+  const res = paths.snapshotData({
+    dataDir: DATA_DIR,
+    configDir: CONFIG_DIR,
+    keepDir: KEEP_DIR,
+    version: app.getVersion()
+  });
+  if (res.ok) console.log('[update] 已暂存数据到', KEEP_DIR);
+  else console.error('[update] 暂存数据失败', res.reason);
+  return !!res.ok;
+}
+
+/* 启动早期（读设置之前）调用：暂存里有数据而当前目录是空的，就搬回来 */
+function restoreAfterUpdate() {
+  const res = paths.restoreKeptData({ dataDir: DATA_DIR, configDir: CONFIG_DIR, keepDir: KEEP_DIR });
+  if (res.restored) console.log('[update] 已把升级前的数据搬回', BASE_DIR);
+  else if (res.error) console.error('[update] 还原数据失败，暂存仍在', KEEP_DIR, res.error);
+}
+
+/* 1.6.0–1.12.x 的安装版把数据放在 %APPDATA%\To-do King：搬过来、把旧目录清掉。
+   绿色版不碰这里——它本来就自带数据，不能顺手把另一份安装的数据搬走再删掉。 */
+function migrateLegacyBase() {
+  if (!app.isPackaged || !BASE_IS_EXE_DIR || PORTABLE_DIR) return;
+  const res = paths.migrateLegacyBase({
+    legacyBase: LEGACY_BASE,
+    baseDir: BASE_DIR,
+    dataDir: DATA_DIR,
+    configDir: CONFIG_DIR
+  });
+  if (res.migrated) console.log('[migrate] 已把 %APPDATA% 的数据搬到', BASE_DIR);
+  if (res.cleaned) console.log('[migrate] 已清理旧数据目录', LEGACY_BASE);
+  else if (res.error) console.warn('[migrate] 旧目录没搬完/没清掉，下次启动再试：', res.error);
+}
+
+/* 老版本存下来的 mdPath 可能指在程序目录或 %APPDATA% 里，数据搬走后要改到新位置 */
 function remapMdPath(p) {
   if (!p) return p;
-  const installDir = path.dirname(process.execPath);
-  const rel = path.relative(installDir, p);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return p;
-  const moved = path.join(BASE_DIR, rel);
-  return fs.existsSync(moved) ? moved : p;
+  for (const root of [EXE_DIR, LEGACY_BASE]) {
+    if (!root) continue;
+    const rel = path.relative(root, p);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const moved = path.join(BASE_DIR, rel);
+    if (fs.existsSync(moved)) return moved;
+  }
+  return p;
 }
 
 /* 从旧版 data/settings.json 迁移一次 */
@@ -189,7 +259,8 @@ function migrateSettings() {
 }
 
 function readSettings() {
-  migrateDataDir();
+  restoreAfterUpdate();
+  migrateLegacyBase();
   migrateSettings();
   let raw = {};
   try {
@@ -210,21 +281,20 @@ function readSettings() {
 }
 
 /* ---------------- 升级后清理旧安装包 ----------------
-   设置里下载的更新包落在 %TEMP%，装完没人管就一直躺着（一个 80 多 MB）。
+   设置里下载的更新包落在 %TEMP%\To-do King\update，装完没人管就一直躺着（一个 80 多 MB）。
    升级到新版本后第一次启动时，把「不是当前版本」的安装包删掉；
-   当前版本那一个留着——万一要重装，不用重新下载 80 MB。 */
+   当前版本那一个留着——万一要重装，不用重新下载 80 MB。
+   顺便扫一眼 %TEMP% 根目录，清掉 1.12.x 及以前留在那里的包。 */
 const INSTALLER_RE = /^To-do[\s._-]*King[\s._-]*Setup[\s._-]*(\d+\.\d+\.\d+)[\s._-]*\.exe$/i;
 
-function cleanupOldInstallers() {
-  const dir = app.getPath('temp');
-  const cur = app.getVersion();
-  const removed = [];
+function sweepInstallers(dir, removed) {
   let names = [];
   try {
     names = fs.readdirSync(dir);
   } catch {
-    return removed;
+    return;
   }
+  const cur = app.getVersion();
   for (const name of names) {
     const m = INSTALLER_RE.exec(name);
     if (!m || m[1] === cur) continue;
@@ -235,8 +305,39 @@ function cleanupOldInstallers() {
       /* 安装程序还占着句柄，下次启动再清 */
     }
   }
+}
+
+function cleanupOldInstallers() {
+  const removed = [];
+  sweepInstallers(path.join(TEMP_ROOT, 'update'), removed);
+  sweepInstallers(app.getPath('temp'), removed);
   if (removed.length) console.log('[update] 已清理旧安装包:', removed.join(', '));
   return removed;
+}
+
+/* ---------------- 数据目录 / 缓存 ----------------
+   数据都在 exe 旁边，用户想备份就整个目录复制走，想省空间就点「清理缓存」
+   清掉 Chromium 的 Cache / GPUCache / Code Cache（浏览器内核的临时文件，
+   删了只会重新生成，不碰 todos.md 和 config）。 */
+
+function dataStats() {
+  const userdata = app.getPath('userData');
+  return {
+    base: BASE_DIR,
+    userdata,
+    inInstallDir: BASE_IS_EXE_DIR,
+    totals: {
+      data: paths.dirSize(DATA_DIR),
+      config: paths.dirSize(CONFIG_DIR),
+      cache: paths.cacheBytes(userdata)
+    }
+  };
+}
+
+function clearCaches() {
+  const res = paths.clearCaches(app.getPath('userData'));
+  if (res.freed) console.log('[cache] 已清理', (res.freed / 1048576).toFixed(1), 'MB 缓存');
+  return { freed: res.freed, totals: dataStats().totals };
 }
 
 /* 版本号和上次记下的不一样 = 刚升级（或第一次装）到这一版 */
@@ -1356,7 +1457,17 @@ function downloadTo(url, target, hop) {
 
 async function downloadUpdate() {
   if (upd.state !== 'available' || !upd.assetUrl) return Object.assign({}, upd);
-  const target = path.join(app.getPath('temp'), upd.assetName || `To-do-King-${upd.version}.exe`);
+  /* 更新包放在 %TEMP%\To-do King\update：不能放进安装目录——安装器会先把整个
+     安装目录挪走再删，跑在自己目录里的安装包会被判成「文件被占用」导致升级中断；
+     放在这里也不散落在 %TEMP% 根目录，装完由 cleanupOldInstallers 收拾。 */
+  const dir = path.join(TEMP_ROOT, 'update');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    /* 建不出来就退回 %TEMP% 根目录 */
+  }
+  const target = path.join(fs.existsSync(dir) ? dir : app.getPath('temp'),
+    upd.assetName || `To-do-King-${upd.version}.exe`);
   upd.state = 'downloading';
   upd.percent = 0;
   upd.error = '';
@@ -1392,7 +1503,7 @@ function installUpdate() {
   let silent = false;
   let dir = '';
   if (app.isPackaged) {
-    dir = path.dirname(process.execPath);
+    dir = EXE_DIR;
     try {
       fs.accessSync(dir, fs.constants.W_OK);
       silent = true;
@@ -1403,6 +1514,13 @@ function installUpdate() {
   }
   // 安装包路径本身带空格时 verbatim 拼不出能跑的启动命令，直接退回向导
   if (silent && upd.file.includes(' ')) silent = false;
+
+  /* 数据现在就在安装目录里，安装器会把整个目录删掉重建：
+     先抄一份到 %TEMP%\To-do King\keep，新版本第一次启动自己搬回来。
+     抄失败就不装了，宁可让用户手动点向导（向导里也有同样的保底）。 */
+  if (silent && BASE_IS_EXE_DIR && !snapshotBeforeUpdate()) {
+    return { ok: false, error: '备份待办数据失败，已取消安装' };
+  }
 
   let quitTimer = null;
   try {
@@ -1639,7 +1757,7 @@ function registerIpc() {
       mode: state.mode,
       geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb, openH: m.openH },
       md,
-      paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR },
+      paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR, userdata: app.getPath('userData') },
       now: nowPlaying ? nowPlaying.get() : null,
       clip: clipHistory ? clipHistory.snapshot() : null,
       autoStart: getAutoStart(),
@@ -1664,6 +1782,18 @@ function registerIpc() {
 
   ipcMain.handle('app:autostart-get', () => getAutoStart());
   ipcMain.handle('app:version', () => app.getVersion());
+
+  /* ---------------- 数据目录 / 缓存 ---------------- */
+  ipcMain.handle('app:paths', () => dataStats());
+  ipcMain.handle('app:reveal-data', async () => {
+    try {
+      await shell.openPath(BASE_DIR);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('app:clear-cache', () => clearCaches());
 
   /* ---------------- 自动更新 ---------------- */
   ipcMain.handle('update:status', () => Object.assign({}, upd, { supported: canUpdate() }));
