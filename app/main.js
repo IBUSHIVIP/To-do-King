@@ -20,7 +20,6 @@ const { NowPlaying } = require('./now-playing');
 const { ClipboardHistory } = require('./clipboard-history');
 const { QingtingSession } = require('./qingting');
 const { Lyrics } = require('./lyrics');
-const { DeviceMonitor } = require('./devices');
 const paths = require('./paths');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
@@ -183,8 +182,6 @@ const DEFAULTS = {
   clipEnabled: true,   // 记录剪贴板历史
   clipImages: true,    // 连图片一起记（存在 data/clips/）
   clipMax: 60,         // 最多保留多少条
-  devicesOn: true,     // 外接设备面板（常驻 PowerShell 读 PnP）
-  devicesTick: 5,      // 设备扫描间隔（秒），2–30
   dockSide: 'top',     // 吸附位置：top 顶部 / left 左侧 / right 右侧 / bottom 底部（拖动胶囊也能改）
   dockPos: 0.5,        // 沿这条边的位置 0–1：0 = 贴起点，1 = 贴终点，0.5 = 居中
   dockDisplay: '',     // 吸附在哪块屏幕（显示器 id），空 = 主屏
@@ -230,7 +227,6 @@ let win = null;
 let tray = null;
 let nowPlaying = null;
 let clipHistory = null;
-let devices = null;
 const CLIP_FILE = path.join(DATA_DIR, 'clipboard.json');
 /* 播放详情 / 歌词：青听音乐把完整曲目写在它自己的会话文件里，
    SMTC 只给一个应用名，靠这一份补齐歌名歌手专辑封面 */
@@ -1317,20 +1313,6 @@ function startNowPlaying() {
   }, 60 * 1000);
 }
 
-/* ---------------- 外接设备 ----------------
-   常驻 PowerShell 读 PnP，慢的那部分（型号 / 端口 / 接入时间 / 电量）只在
-   第一次见到设备时读一次，之后靠脚本内部缓存；所以真正要付的只有启动时那一轮。
-   设置里可以关掉：关掉就整条链路停掉，一个进程都不留。 */
-
-function startDevices() {
-  devices = new DeviceMonitor({
-    scriptPath: path.join(SCRIPT_DIR, 'devices.ps1'),
-    tick: state.settings.devicesTick,
-    onUpdate: (data) => send('ui:devices', data)
-  });
-  if (state.settings.devicesOn !== false) devices.start();
-}
-
 /* ---------------- 剪贴板历史 ---------------- */
 
 function startClipboard() {
@@ -2026,8 +2008,6 @@ function registerIpc() {
       paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR, userdata: app.getPath('userData') },
       now: nowPlaying ? nowPlaying.get() : null,
       clip: clipHistory ? clipHistory.snapshot() : null,
-      devices: devices ? devices.get() : null,
-      devicesOn: state.settings.devicesOn !== false,
       autoStart: getAutoStart(),
       version: app.getVersion(),
       update: Object.assign({}, upd, { supported: canUpdate() }),
@@ -2101,13 +2081,6 @@ function registerIpc() {
       if ('clipImages' in (patch || {})) clipHistory.setImages(!!state.settings.clipImages);
       if ('clipMax' in (patch || {})) clipHistory.setMax(state.settings.clipMax);
     }
-    // 设备面板：开关决定要不要养那个常驻 PowerShell，间隔改了要重启监听才生效
-    if (devices && ('devicesOn' in (patch || {}) || 'devicesTick' in (patch || {}))) {
-      if ('devicesTick' in (patch || {})) devices.setTick(state.settings.devicesTick);
-      if ('devicesOn' in (patch || {})) devices.setEnabled(state.settings.devicesOn !== false);
-      send('ui:devices', devices.get());
-      send('ui:settings', state.settings);
-    }
     persist();
     if (state.settings.scale !== prevScale || state.settings.dock !== prevDock || state.settings.dockSide !== prevSide || state.settings.dockPos !== prevPos) {
       // 换位置后原来那点「鼠标还在窗口里」的判断全部作废，重新来
@@ -2180,55 +2153,6 @@ function registerIpc() {
     const action = String(kind || 'dismiss');
     if (action === 'dismiss') return;
     if (win && !win.isDestroyed()) win.webContents.send('remind:action', { action, items: list });
-  });
-
-  /* ---------------- 外接设备 ----------------
-     渲染层一进来先拿缓存的那一份（可能是空的，第一轮扫描要 5 秒左右），
-     之后靠 ui:devices 推送；手动刷新 = 重启监听进程，属性缓存一起清空。 */
-  ipcMain.handle('devices:get', () => (devices ? devices.get() : null));
-  ipcMain.handle('devices:refresh', async () => {
-    if (!devices) startDevices();
-    else {
-      if (state.settings.devicesOn === false) devices.setEnabled(true);
-      else await devices.reconnect();
-    }
-    return { ok: true };
-  });
-
-  /* 设备页右下角那颗按钮：系统设备管理器，留在那儿方便看端口 / 驱动这类细节
-     以前是 spawn('mmc.exe')：一来靠 PATH 解析，二来 mmc.exe 带 autoElevate，
-     非提权进程直接 CreateProcess 会拿到 ACCESS_DENIED，在 libuv 里就成了
-     EACCES，而且这个错误发生在子进程的 'error' 事件里，try/catch 抓不到，
-     最后变成主进程未捕获异常整窗弹 Error。现在改成：
-     ① 先用 shell.openPath 走 ShellExecute（只有它会拉起 UAC 提权）；
-     ② 再不行才用 SystemRoot 下的绝对路径 spawn，并挂 error 兜底。 */
-  ipcMain.handle('devices:manager', async () => {
-    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-    const msc = path.join(root, 'System32', 'devmgmt.msc');
-    try {
-      const err = await shell.openPath(msc);
-      if (!err) return true;
-    } catch {
-      /* 落到下面的 spawn */
-    }
-    try {
-      const err = await shell.openPath(msc);
-      if (!err) return true;
-    } catch {
-      /* 落到下面的兜底 */
-    }
-    // 兜底也走 ShellExecute（cmd 的 start 内部就是 ShellExecuteEx），不会撞上
-    // CreateProcess 的提权限制；无论如何都挂 error 监听，避免再变成未捕获异常
-    try {
-      const child = spawn(process.env.ComSpec || 'cmd.exe',
-        ['/c', 'start', '', '/d', msc],
-        { detached: true, stdio: 'ignore', windowsHide: true });
-      child.on('error', () => {});
-      child.unref();
-      return true;
-    } catch {
-      return false;
-    }
   });
 
   ipcMain.handle('md:read', () => {
@@ -2419,7 +2343,6 @@ if (!gotLock) {
     createTray();
     startNowPlaying();
     startClipboard();
-    startDevices();
     startHealWatch();
     startTopWatch();
     startHoverWatch();
@@ -2457,6 +2380,5 @@ if (!gotLock) {
     clearTimeout(state.morphTimer);
     if (nowPlaying) nowPlaying.stop();
     if (clipHistory) clipHistory.stop();
-    if (devices) devices.stop();
   });
 }
