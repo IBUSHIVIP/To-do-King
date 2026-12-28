@@ -119,32 +119,32 @@ const SIDE = {
 /* 四个边都能吸：上下横躺，左右竖贴 */
 const DOCK_SIDES = ['top', 'left', 'right', 'bottom'];
 
-/* 贴屏幕沿那一条「抓手段」的厚度（CSS 像素，和 styles.css 的 .dock__grip 一致）。
-   鼠标停在这条带上不展开面板，按住它才能拖动胶囊——否则一悬停面板就弹开，
-   手指/鼠标根本按不住小条，拖动等于不能用。 */
-const GRIP = 11;
+/* 小条「尾巴」那一小块（CSS 像素，和 styles.css 的 .dock__grip 同宽）。
+   鼠标停在这一块上不展开面板，按住它才能拖动胶囊——否则一悬停面板就弹开，
+   鼠标根本按不住小条，拖动等于不能用。 */
+const GRIP = 44;
 
-/* 抓手段在屏幕坐标里的范围：贴着卡片的「外沿」那一条（窗口里有透明余量，
-   所以不能直接用窗口边界）。只用于吸附态。 */
+/* 抓手段在屏幕坐标里的范围：小条「条尾」那一小格。
+   顶 / 底吸附时是右侧 44×40 的一格；左右吸附时胶囊整条转了 90°，
+   本地右侧 = 屏幕上方（吸左边）/ 下方（吸右边）。只用于吸附态。 */
 function gripBand(b, side, k) {
   const g = Math.round(GRIP * k);
-  if (side === 'top') {
-    const top = b.y + Math.round(PADT * k);
-    return { x: b.x, y: top, width: b.width, height: g };
+  const padx = Math.round(PADX * k);
+  const padt = Math.round(PADT * k);
+  const thick = Math.round(CARD.dock.h * k);
+  if (side === 'top' || side === 'bottom') {
+    const cardRight = b.x + b.width - padx;
+    const y = side === 'bottom'
+      ? b.y + b.height - Math.round(PADB_DOCK * k) - thick
+      : b.y + padt;
+    return { x: cardRight - g, y, width: g, height: thick };
   }
-  if (side === 'bottom') {
-    const bottom = b.y + b.height - Math.round(PADB_DOCK * k);
-    return { x: b.x, y: bottom - g, width: b.width, height: g };
-  }
-  if (side === 'left') {
-    return { x: b.x + Math.round(SIDE.padOut * k), y: b.y, width: g, height: b.height };
-  }
-  return {
-    x: b.x + b.width - Math.round(SIDE.padOut * k) - g,
-    y: b.y,
-    width: g,
-    height: b.height
-  };
+  const cardLeft = side === 'left'
+    ? b.x + Math.round(SIDE.padOut * k)
+    : b.x + b.width - Math.round(SIDE.padOut * k) - thick;
+  const capTop = b.y + padt;
+  const y = side === 'left' ? capTop : capTop + Math.round(CARD.dock.w * k) - g;
+  return { x: cardLeft, y, width: thick, height: g };
 }
 
 function sideOf() {

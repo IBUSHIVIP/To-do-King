@@ -439,41 +439,41 @@ html, body {
 .card[data-state="dock"] .dock { display: flex; }
 .card[data-state="dock"] .page { display: none; }
 
-/* 贴屏幕沿的抓手段：鼠标停在这里不展开，按住可以拖到别的边。
-   吸在左 / 右侧时胶囊整条转了 90°，本地「top」那一侧正好朝屏幕外，
-   所以三种情况（顶 / 左 / 右）都用 top，只有底部吸附是底边贴屏幕沿。 */
+/* 小条「尾巴」那一小块专门留出来当抓手段：鼠标停上去不展开，按住就能拖。
+   条子里的内容给这块留出位置（padding-right），视觉上就是「条尾空着一格」。
+   吸在左 / 右侧时胶囊整条转了 90°，本地右侧 = 屏幕上方（左）/ 下方（右）。 */
 .dock__grip {
   display: none;
   position: absolute;
-  z-index: 3;               /* 压住里面的图标和文字，保证这 11px 一定抓得到 */
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 100%;
+  z-index: 3;               /* 压住这一块，保证一定抓得到 */
   cursor: grab;
   -webkit-app-region: no-drag;
 }
 .card[data-state="dock"] .dock__grip { display: block; }
-.card[data-side="top"] .dock__grip,
-.card[data-side="left"] .dock__grip,
-.card[data-side="right"] .dock__grip { top: 0; left: 0; right: 0; height: 11px; }
-.card[data-side="bottom"] .dock__grip { bottom: 0; left: 0; right: 0; height: 11px; }
-/* 抓手：悬上去才露一道小横杆，平时完全看不见 */
+/* 给抓手段腾地方：内容在剩下的部分居中，条尾空出一格 */
+.card[data-state="dock"] .dock { padding-right: 50px; }
+/* 抓手段里的三道小竖杠：悬上去才露出来，平时完全看不见 */
 .dock__grip::before {
   content: "";
   position: absolute;
-  background: var(--label-3);
-  border-radius: 2px;
-  opacity: 0;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 1px;
+  background-image: repeating-linear-gradient(to right, currentColor 0 2px, transparent 2px 5px);
+  color: var(--label-3);
+  opacity: .3;              /* 平时淡淡露着，让人看得出这儿能抓 */
   transition: opacity .16s ease;
 }
-.card[data-side="top"] .dock__grip::before,
-.card[data-side="left"] .dock__grip::before,
-.card[data-side="right"] .dock__grip::before {
-  top: 3px; left: 50%; width: 26px; height: 2px; margin-left: -13px;
-}
-.card[data-side="bottom"] .dock__grip::before {
-  bottom: 3px; left: 50%; width: 26px; height: 2px; margin-left: -13px;
-}
-.dock__grip:hover::before { opacity: .5; }
+.dock__grip:hover::before { opacity: .7; }
 .card.is-dragging .dock__grip { cursor: grabbing; }
-.card.is-dragging .dock__grip::before { opacity: .75; }
+.card.is-dragging .dock__grip::before { opacity: 1; }
 
 .dock__logo {
   flex: 0 0 auto;
