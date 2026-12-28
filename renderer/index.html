@@ -9,7 +9,7 @@
 </head>
 <body>
 <div class="stage" id="stage">
-  <div class="card" id="card" data-state="dock" data-tab="todo">
+  <div class="card" id="card" data-state="dock" data-tab="todo" data-side="top">
 
     <!-- 顶部吸附胶囊 -->
     <div class="dock" id="dock" title="鼠标移入展开">
@@ -48,6 +48,19 @@
         </span>
         <b id="dockClipCount">0</b>
         <i class="dock__cliptitle" id="dockClipTitle">暂无记录</i>
+      </span>
+      <!-- 切到设备分类后，胶囊里显示外接设备台数和最近一台 -->
+      <span class="dock__dev" id="dockDev">
+        <span class="dock__devico">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3v4.6a3 3 0 0 0 .5 1.7l1 1.5v9.7a1.5 1.5 0 0 1-3 0v-9.7l1-1.5A3 3 0 0 0 9 7.6V3"></path>
+            <rect x="13.6" y="2.6" width="6.2" height="7.4" rx="1.6"></rect>
+            <path d="M16.7 10v10.2"></path>
+          </svg>
+        </span>
+        <b id="dockDevCount">0</b>
+        <i class="dock__devtitle" id="dockDevTitle">暂无外接设备</i>
       </span>
       <!-- 在设置界面收起时：只留齿轮 + 「设置」两个字，不放统计 -->
       <span class="dock__set" id="dockSet">
@@ -125,6 +138,7 @@
           <button class="tab" data-tab="music" type="button">
             音乐<i class="tab__dot" id="tabDot" hidden></i>
           </button>
+          <button class="tab" data-tab="devices" type="button">设备</button>
         </nav>
 
         <!-- 待办 -->
@@ -232,6 +246,48 @@
             <span class="clipview__note" id="clipNote">只记录文字 · 最多 60 条</span>
             <button class="minibtn minibtn--danger" id="clipClear" type="button" title="清空全部记录">清空</button>
           </footer>
+        </section>
+
+        <!-- 外接设备 -->
+        <section class="devview" id="viewDevices" hidden>
+          <div class="devhead">
+            <span class="devhead__now">
+              <i class="devhead__dot"></i>
+              <b id="devCount">正在识别…</b>
+              <i id="devAgo"></i>
+            </span>
+            <button class="minibtn" id="devRefresh" type="button" title="重新扫描一遍外接设备">刷新</button>
+          </div>
+          <div class="body">
+            <div class="scroller devview__scroller" id="devScroller" tabindex="0">
+              <div class="list devview__list" id="devList"></div>
+            </div>
+            <div class="scroller__fade"></div>
+            <div class="empty devview__empty" id="devEmpty" hidden>
+              <span class="empty__icon">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
+                     stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 3v4.6a3 3 0 0 0 .5 1.7l1 1.5v9.7a1.5 1.5 0 0 1-3 0v-9.7l1-1.5A3 3 0 0 0 9 7.6V3"></path>
+                  <rect x="13.6" y="2.6" width="6.2" height="7.4" rx="1.6"></rect>
+                  <path d="M16.7 10v10.2"></path>
+                </svg>
+              </span>
+              <p>没有检测到外接设备</p>
+              <small>插上键盘、鼠标、耳机或 U 盘，这里会自动出现</small>
+            </div>
+          </div>
+          <footer class="ft">
+            <span class="devview__note" id="devNote">点一台看详情 · 插拔自动更新 · 蓝牙才有电量</span>
+            <button class="minibtn" id="devMore" type="button" title="在设备管理器里查看全部设备">设备管理器</button>
+          </footer>
+          <!-- 单台设备的完整信息：点列表某一行从下面滑出来 -->
+          <div class="devdet" id="devDet" hidden>
+            <div class="devdet__bar">
+              <b id="devDetTitle">设备</b>
+              <button class="devdet__x" id="devDetClose" type="button" aria-label="关闭详情">✕</button>
+            </div>
+            <div class="devdet__body" id="devDetBody"></div>
+          </div>
         </section>
 
         <div class="composer" id="composer" hidden>

@@ -20,6 +20,7 @@ const { NowPlaying } = require('./now-playing');
 const { ClipboardHistory } = require('./clipboard-history');
 const { QingtingSession } = require('./qingting');
 const { Lyrics } = require('./lyrics');
+const { DeviceMonitor } = require('./devices');
 const paths = require('./paths');
 
 /* 源码根（开发时=项目根；打包后=app.asar 根） */
@@ -105,6 +106,20 @@ const TOP_GAP = 8;   // 卡片顶部离屏幕顶端的距离，做出悬浮椭�
    窗口整体上移同样的距离，所以卡片在屏幕上的位置不变。 */
 const PADT = 8;
 
+/* 吸附在左/右侧时的布局（逻辑像素，渲染层用同一套数字，改这里要同步 styles.css）：
+   收起时窗口 = [外侧透明 10][胶囊 40][外侧透明 10]，
+   展开时窗口 = [外侧透明 10][面板 400][内侧透明 14]，左上角不动、只往内侧长。
+   胶囊在侧边是竖着的：把 400×40 的小条整体转 90°，占 40 宽、400 高。 */
+const SIDE = {
+  gap: 8,        // 胶囊外边离屏幕边缘的距离
+  padOut: 10,    // 窗口在外侧留的透明余量（给阴影）
+  padIn: 14      // 面板内侧留的透明余量
+};
+
+function sideOf() {
+  return state.settings && state.settings.dockSide === 'right' ? 'right' : (state.settings && state.settings.dockSide === 'left' ? 'left' : 'top');
+}
+
 const DEFAULTS = {
   scale: 1,
   surface: 1,          // 玻璃浓度：越小越透，1 = 完全不透（默认不透，玻璃感由光泽分层提供）
@@ -126,6 +141,9 @@ const DEFAULTS = {
   clipEnabled: true,   // 记录剪贴板历史
   clipImages: true,    // 连图片一起记（存在 data/clips/）
   clipMax: 60,         // 最多保留多少条
+  devicesOn: true,     // 外接设备面板（常驻 PowerShell 读 PnP）
+  devicesTick: 5,      // 设备扫描间隔（秒），2–30
+  dockSide: 'top',     // 吸附位置：top 顶部正中 / left 屏幕左侧 / right 屏幕右侧
   lastRunVersion: ''   // 上次跑的是哪个版本，升级后第一次启动要顺手清旧安装包
 };
 
@@ -168,6 +186,7 @@ let win = null;
 let tray = null;
 let nowPlaying = null;
 let clipHistory = null;
+let devices = null;
 const CLIP_FILE = path.join(DATA_DIR, 'clipboard.json');
 /* 播放详情 / 歌词：青听音乐把完整曲目写在它自己的会话文件里，
    SMTC 只给一个应用名，靠这一份补齐歌名歌手专辑封面 */
@@ -451,6 +470,35 @@ function metrics(mode) {
   const isOpen = mode === 'open';
   // 缩放对两种形态都生效，否则调过缩放后展开时宽度也会跟着变
   const k = num(state.settings.scale, 1, 0.8, 1.5);
+  const side = sideOf();
+
+  if (side !== 'top') {
+    /* 左右吸附：窗口左上角固定（竖向不动，展开/收起时胶囊不跟着跳），
+       只有「往内侧伸出去的那一半」在变——收起时只有窄窄一条，展开时整块面板 */
+    const railT = Math.round(CARD.dock.h * k);       // 胶囊厚度 40
+    const k_openW = Math.round(CARD.open.w * k);
+    const openW = Math.round((SIDE.padOut + CARD.open.w + SIDE.padIn) * k);
+    const dockW = Math.round((SIDE.padOut + CARD.dock.h + SIDE.padOut) * k);
+    const width = isOpen ? openW : dockW;
+    const height = isOpen
+      ? Math.round((PADT + CARD.open.h + PADB_OPEN) * k)
+      : Math.round((PADT + CARD.dock.w + PADB_DOCK) * k);
+    const x = side === 'left'
+      ? Math.round(wa.x + SIDE.gap - SIDE.padOut * k)
+      : Math.round(wa.x + wa.width - SIDE.gap + SIDE.padOut * k - width);
+    return {
+      zoom: k,
+      padx: PADX,
+      padt: PADT,
+      padb: isOpen ? PADB_OPEN : PADB_DOCK,
+      openH: CARD.open.h,
+      side,
+      railT,
+      openW: k_openW,
+      bounds: { x, y: Math.round(wa.y + TOP_GAP - PADT * k), width, height }
+    };
+  }
+
   const card = isOpen ? CARD.open : CARD.dock;
   const cw = Math.round(card.w * k);
   const ch = Math.round(card.h * k);
@@ -465,6 +513,9 @@ function metrics(mode) {
     // 展开态的逻辑高度（未乘缩放）：渲染层用它把面板一次性排好版，
     // 形变过程中窗口只是「揭开」这块已经定型的画面，内部不再逐帧重排
     openH: CARD.open.h,
+    side,
+    railT: Math.round(CARD.dock.h * k),
+    openW: cw,
     bounds: {
       x: Math.round(wa.x + (wa.width - width) / 2),
       y: wa.y + TOP_GAP - PADT,
@@ -541,6 +592,8 @@ function applyMode(mode, opts) {
     padt: m.padt,
     padb: m.padb,
     openH: m.openH,
+    side: m.side,
+    railT: m.railT,
     animate,
     swapMs: swapDur(),
     seq
@@ -602,9 +655,23 @@ function startHoverWatch() {
     lastX = pt.x;
     lastY = pt.y;
     // 顶部那圈透明余量（PADT）不算「碰上了」：否则鼠标贴到屏幕顶边、在别的软件
-    // 标签栏上划过去时也会被判定为悬停在卡片上，面板自己弹出来
+    // 标签栏上划过去时也会被判定为悬停在卡片上，面板自己弹出来。
+    // 吸在左右两侧时同理，把贴着屏幕边的透明余量剔掉。
     const b = win.getBounds();
-    const inside = pt.y >= b.y + PADT && hit(pt, { x: b.x, y: b.y + PADT, width: b.width, height: b.height - PADT });
+    const k = num(state.settings.scale, 1, 0.8, 1.5);
+    const side = sideOf();
+    let ix = 0;
+    let iy = 0;
+    let ir = 0;
+    if (side === 'top') {
+      iy = PADT;
+    } else if (side === 'left') {
+      ix = Math.round(SIDE.padOut * k);
+    } else {
+      ir = Math.round(SIDE.padOut * k);
+    }
+    const inside = pt.y >= b.y + iy &&
+      hit(pt, { x: b.x + ix, y: b.y + iy, width: b.width - ix - ir, height: b.height - iy });
 
     if (state.animating) {
       if (inside && state.mode === 'open') state.hoverEntered = true;
@@ -1093,6 +1160,20 @@ function startNowPlaying() {
   }, 60 * 1000);
 }
 
+/* ---------------- 外接设备 ----------------
+   常驻 PowerShell 读 PnP，慢的那部分（型号 / 端口 / 接入时间 / 电量）只在
+   第一次见到设备时读一次，之后靠脚本内部缓存；所以真正要付的只有启动时那一轮。
+   设置里可以关掉：关掉就整条链路停掉，一个进程都不留。 */
+
+function startDevices() {
+  devices = new DeviceMonitor({
+    scriptPath: path.join(SCRIPT_DIR, 'devices.ps1'),
+    tick: state.settings.devicesTick,
+    onUpdate: (data) => send('ui:devices', data)
+  });
+  if (state.settings.devicesOn !== false) devices.start();
+}
+
 /* ---------------- 剪贴板历史 ---------------- */
 
 function startClipboard() {
@@ -1125,6 +1206,8 @@ function healOnce() {
     padt: m.padt,
     padb: m.padb,
     openH: m.openH,
+    side: m.side,
+    railT: m.railT,
     animate: false,
     swapMs: swapDur(),
     seq: state.seq
@@ -1628,6 +1711,19 @@ function toggleVisible() {
   refreshTray();
 }
 
+/* 换吸附位置：设置里和托盘里都走这一个入口，保证窗口先量好再通知渲染层 */
+function setDockSide(side) {
+  const next = ['top', 'left', 'right'].includes(side) ? side : 'top';
+  if (state.settings.dockSide === next) return;
+  state.settings.dockSide = next;
+  persist();
+  state.hoverInAt = 0;
+  state.outSince = 0;
+  applyMode(state.settings.dock ? (state.mode === 'open' ? 'open' : 'dock') : 'open');
+  send('ui:settings', state.settings);
+  refreshTray();
+}
+
 function refreshTray() {
   if (!tray) return;
   const open = state.mode === 'open';
@@ -1667,6 +1763,14 @@ function refreshTray() {
         send('ui:settings', state.settings);
         refreshTray();
       }
+    },
+    {
+      label: '吸附位置',
+      submenu: [
+        { label: '屏幕顶部正中', type: 'radio', checked: state.settings.dockSide === 'top', click: () => setDockSide('top') },
+        { label: '屏幕左侧', type: 'radio', checked: state.settings.dockSide === 'left', click: () => setDockSide('left') },
+        { label: '屏幕右侧', type: 'radio', checked: state.settings.dockSide === 'right', click: () => setDockSide('right') }
+      ]
     },
     {
       label: '配色跟随系统主题',
@@ -1755,11 +1859,13 @@ function registerIpc() {
       settings,
       theme: buildThemePayload(),
       mode: state.mode,
-      geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb, openH: m.openH },
+      geometry: { zoom: m.zoom, padx: m.padx, padt: m.padt, padb: m.padb, openH: m.openH, side: m.side, railT: m.railT },
       md,
       paths: { md: md.path, theme: THEME_PATH, base: BASE_DIR, userdata: app.getPath('userData') },
       now: nowPlaying ? nowPlaying.get() : null,
       clip: clipHistory ? clipHistory.snapshot() : null,
+      devices: devices ? devices.get() : null,
+      devicesOn: state.settings.devicesOn !== false,
       autoStart: getAutoStart(),
       version: app.getVersion(),
       update: Object.assign({}, upd, { supported: canUpdate() }),
@@ -1814,7 +1920,10 @@ function registerIpc() {
   ipcMain.handle('settings:update', (_e, patch) => {
     const prevScale = state.settings.scale;
     const prevDock = state.settings.dock;
+    const prevSide = state.settings.dockSide;
     state.settings = Object.assign({}, state.settings, patch || {});
+    // 吸附位置只认这三个值，别的写法当顶部处理，别让窗口跑到屏幕外
+    if (!['top', 'left', 'right'].includes(state.settings.dockSide)) state.settings.dockSide = 'top';
     if ('alwaysOnTop' in (patch || {}) && win) {
       win.setAlwaysOnTop(!!state.settings.alwaysOnTop, 'floating');
     }
@@ -1826,8 +1935,18 @@ function registerIpc() {
       if ('clipImages' in (patch || {})) clipHistory.setImages(!!state.settings.clipImages);
       if ('clipMax' in (patch || {})) clipHistory.setMax(state.settings.clipMax);
     }
+    // 设备面板：开关决定要不要养那个常驻 PowerShell，间隔改了要重启监听才生效
+    if (devices && ('devicesOn' in (patch || {}) || 'devicesTick' in (patch || {}))) {
+      if ('devicesTick' in (patch || {})) devices.setTick(state.settings.devicesTick);
+      if ('devicesOn' in (patch || {})) devices.setEnabled(state.settings.devicesOn !== false);
+      send('ui:devices', devices.get());
+      send('ui:settings', state.settings);
+    }
     persist();
-    if (state.settings.scale !== prevScale || state.settings.dock !== prevDock) {
+    if (state.settings.scale !== prevScale || state.settings.dock !== prevDock || state.settings.dockSide !== prevSide) {
+      // 换位置后原来那点「鼠标还在窗口里」的判断全部作废，重新来
+      state.hoverInAt = 0;
+      state.outSince = 0;
       if (state.settings.dock) state.hoverEntered = true; // 重新开启吸附后，鼠标移开要能收
       applyMode(state.settings.dock ? state.mode : 'open');
     }
@@ -1891,6 +2010,29 @@ function registerIpc() {
     const action = String(kind || 'dismiss');
     if (action === 'dismiss') return;
     if (win && !win.isDestroyed()) win.webContents.send('remind:action', { action, items: list });
+  });
+
+  /* ---------------- 外接设备 ----------------
+     渲染层一进来先拿缓存的那一份（可能是空的，第一轮扫描要 5 秒左右），
+     之后靠 ui:devices 推送；手动刷新 = 重启监听进程，属性缓存一起清空。 */
+  ipcMain.handle('devices:get', () => (devices ? devices.get() : null));
+  ipcMain.handle('devices:refresh', async () => {
+    if (!devices) startDevices();
+    else {
+      if (state.settings.devicesOn === false) devices.setEnabled(true);
+      else await devices.reconnect();
+    }
+    return { ok: true };
+  });
+
+  /* 设备页右下角那颗按钮：系统设备管理器，留在那儿方便看端口 / 驱动这类细节 */
+  ipcMain.handle('devices:manager', () => {
+    try {
+      spawn('mmc.exe', ['devmgmt.msc'], { detached: true, stdio: 'ignore' }).unref();
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   ipcMain.handle('md:read', () => {
@@ -2081,6 +2223,7 @@ if (!gotLock) {
     createTray();
     startNowPlaying();
     startClipboard();
+    startDevices();
     startHealWatch();
     startTopWatch();
     startHoverWatch();
@@ -2118,5 +2261,6 @@ if (!gotLock) {
     clearTimeout(state.morphTimer);
     if (nowPlaying) nowPlaying.stop();
     if (clipHistory) clipHistory.stop();
+    if (devices) devices.stop();
   });
 }

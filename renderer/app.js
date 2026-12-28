@@ -76,6 +76,21 @@ const els = {
   dockClip: $('dockClip'),
   dockClipCount: $('dockClipCount'),
   dockClipTitle: $('dockClipTitle'),
+  dockDev: $('dockDev'),
+  dockDevCount: $('dockDevCount'),
+  dockDevTitle: $('dockDevTitle'),
+  viewDevices: $('viewDevices'),
+  devList: $('devList'),
+  devScroller: $('devScroller'),
+  devEmpty: $('devEmpty'),
+  devCount: $('devCount'),
+  devAgo: $('devAgo'),
+  devRefresh: $('devRefresh'),
+  devMore: $('devMore'),
+  devDet: $('devDet'),
+  devDetTitle: $('devDetTitle'),
+  devDetBody: $('devDetBody'),
+  devDetClose: $('devDetClose'),
   dockSetCount: $('dockSetCount'),
   dockSetTitle: $('dockSetTitle'),
   sheetBgVid: $('sheetBgVid'),
@@ -141,6 +156,11 @@ const state = {
   dockLyric: '',
   clip: { items: [], max: 60, enabled: true, count: 0 },
   clipSig: '',
+  devices: null,           // { ok, at, total, devices[] }：主进程推来的最近一帧
+  devicesOn: true,
+  devSig: '',
+  devSeen: null,           // 上一帧的设备 id 集合，用来判断插上 / 拔掉
+  devFresh: null,          // 这一帧里新插上的 id，做一次入场动画
   panelOpen: false,
   composerOpen: false,
   composerGroup: '__new__',   // 当前选中的标题：行号字符串，或 '__new__'
@@ -339,6 +359,9 @@ function applySettings(s) {
 
   // 设置里的开关一改，收起态的胶囊统计要跟着变
   if (typeof paintDockSet === 'function') paintDockSet();
+  // 设备面板的开关也在这个设置里，改完顺手重画一遍（关掉时按钮要变灰）
+  state.devicesOn = st.devicesOn !== false;
+  if (typeof renderDevices === 'function' && els.devList) renderDevices();
 }
 
 /* ---------------- 布局（窗口尺寸变化后重排舞台） ---------------- */
@@ -349,10 +372,21 @@ function layout() {
   const padx = g.padx || 0;
   const padt = g.padt || 0;
   const padb = g.padb || 0;
-  els.stage.style.left = `${padx}px`;
-  els.stage.style.top = `${padt}px`;
-  els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
-  els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
+  const side = g.side === 'left' || g.side === 'right' ? g.side : 'top';
+  els.card.dataset.side = side;
+  if (side === 'top') {
+    els.stage.style.left = `${padx}px`;
+    els.stage.style.top = `${padt}px`;
+    els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
+    els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
+  } else {
+    // 侧边吸附：留白全写在 CSS 的绝对偏移里（见 styles.css 的 data-side 段），
+    // 舞台直接铺满窗口，缩放仍然由 --zoom 统一处理
+    els.stage.style.left = '0px';
+    els.stage.style.top = '0px';
+    els.stage.style.width = `calc(100% / ${z})`;
+    els.stage.style.height = `calc(100% / ${z})`;
+  }
   document.documentElement.style.setProperty('--zoom', String(z));
   // 展开态的逻辑高度：面板按这个高度排版一次，之后窗口长高只是把
   // 已经画好的画面往下揭开，避免每帧重排 + 背景渐变被重新拉伸（就是那道「格栅」）
@@ -522,6 +556,17 @@ function renderHeader() {
     els.hdSub.textContent = items.length
       ? `${texts} 条文字 · ${imgs} 张图片 · 点一下复制回剪贴板`
       : '还没有记录';
+    return;
+  }
+  if (state.tab === 'devices') {
+    const list = (state.devices && Array.isArray(state.devices.devices)) ? state.devices.devices : [];
+    const online = !!(state.devices && state.devices.ok);
+    els.hdTitle.textContent = '外接设备';
+    els.hdSub.textContent = state.devicesOn === false
+      ? '面板已关闭 · 到设置里重新打开'
+      : list.length
+        ? `${list.length} 台已连接 · 插拔会自动更新`
+        : (online ? '插上键鼠、耳机或 U 盘试试' : '正在识别外接设备…');
     return;
   }
   const h = state.head || { title: '待办', sub: '' };
@@ -700,7 +745,8 @@ const DOCK_SWITCHES = [
   ['alwaysOnTop', '置顶'],
   ['autoUpdate', '自动更新'],
   ['clipEnabled', '剪贴板'],
-  ['clipImages', '图片']
+  ['clipImages', '图片'],
+  ['devicesOn', '设备']
 ];
 
 function paintDockSet() {
@@ -728,6 +774,13 @@ function refreshDockTitle() {
     els.dock.title = items.length
       ? `剪贴板 ${items.length} 条 · 最近：${clipLabel(items[0], 40)} · 鼠标移入展开`
       : '剪贴板还没有记录 · 鼠标移入展开';
+    return;
+  }
+  if (state.tab === 'devices') {
+    const list = (state.devices && Array.isArray(state.devices.devices)) ? state.devices.devices : [];
+    els.dock.title = list.length
+      ? `外接设备 ${list.length} 台 · ${list[0].name}${state.devicesOn === false ? '（面板已关闭）' : ''} · 鼠标移入展开`
+      : '没有检测到外接设备 · 鼠标移入展开';
     return;
   }
   if (state.tab === 'music') {
@@ -1167,8 +1220,430 @@ window.addEventListener('drop', async (e) => {
   }
 });
 
+/* ---------------- 外接设备 ----------------
+   数据来自主进程推来的 ui:devices（常驻 PowerShell 读 PnP）。
+   这里只管画：类型图标、名字、连接方式、插在哪个口、接上多久、电量。
+   电量只有蓝牙这类真会上报的设备才有，2.4G 接收器读不到就写「—」，不瞎猜。 */
+
+const DEV_ICONS = {
+  keyboard: '<rect x="2.5" y="7" width="19" height="10" rx="2.2"></rect><path d="M6.2 10.6h.01M9.2 10.6h.01M12.2 10.6h.01M15.2 10.6h.01M18 10.6h.01M7.6 13.9h8.8"></path>',
+  mouse: '<rect x="7.6" y="2.6" width="8.8" height="18.8" rx="4.4"></rect><path d="M12 3.6v5.2"></path>',
+  audio: '<path d="M4 14.4v-2.2a8 8 0 0 1 16 0v2.2"></path><rect x="2.4" y="13.2" width="4.2" height="6.8" rx="2.1"></rect><rect x="17.4" y="13.2" width="4.2" height="6.8" rx="2.1"></rect>',
+  gamepad: '<path d="M8 8.6h8a4.2 4.2 0 0 1 4.1 3.5l.6 3.7a2.7 2.7 0 0 1-4.8 2l-1.3-1.6H9.4l-1.3 1.6a2.7 2.7 0 0 1-4.8-2l.6-3.7A4.2 4.2 0 0 1 8 8.6z"></path><path d="M7.2 12.4h.01M9.5 10.1h.01M16 12.2h.01M17.9 13.9h.01"></path>',
+  storage: '<rect x="3" y="6" width="18" height="12" rx="2.4"></rect><path d="M6.8 10.2h9.4"></path><circle cx="17.2" cy="14.2" r="1.1"></circle>',
+  camera: '<path d="M3.4 8.6h3l1.4-2.2h6.6l1.4 2.2h3a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H3.4A1.4 1.4 0 0 1 2 17V10a1.4 1.4 0 0 1 1.4-1.4z"></path><circle cx="12" cy="13.6" r="2.9"></circle>',
+  hub: '<rect x="2.6" y="9.4" width="18.8" height="7" rx="2.2"></rect><path d="M6.6 12.9h.01M9.6 12.9h.01M12.6 12.9h.01M15.6 12.9h.01M18.4 12.9h.01"></path><path d="M6 9.4V6.2M12 9.4V5M18 9.4V6.2"></path>',
+  other: '<circle cx="12" cy="12" r="3.1"></circle><path d="M12 2.6v2.8M12 18.6v2.8M2.6 12h2.8M18.6 12h2.8"></path>'
+};
+
+const DEV_KIND_TEXT = {
+  keyboard: '键盘', mouse: '鼠标', audio: '音频', gamepad: '手柄',
+  camera: '摄像头', storage: '存储', hub: '扩展坞', other: '其他'
+};
+
+/* 能力（caps）→ 中文。这些是设备自己声明能干什么，详情页逐条列出来 */
+const DEV_CAP_TEXT = {
+  keyboard: '键盘输入', mouse: '鼠标输入', media: '多媒体按键', systemkey: '系统按键',
+  vendor: '厂商自定义通道', radio: '无线射频控制', audio: '音频', gamepad: '手柄', camera: '摄像头'
+};
+
+/* 驱动服务名 → 中文。认不出来的原样显示，不硬编 */
+const DEV_DRIVER_TEXT = {
+  usbccgp: 'USB 复合设备驱动',
+  HidUsb: 'HID 输入设备驱动',
+  usbaudio: 'USB 音频驱动',
+  usbvideo: 'USB 摄像头驱动',
+  USBHUB3: 'USB 集线器驱动',
+  BTHUSB: '蓝牙无线电驱动',
+  disk: '磁盘驱动',
+  usbprint: 'USB 打印驱动',
+  usbser: 'USB 串口驱动'
+};
+
+/* 厂商：先用设备自己报的，再查 VID 表；都没有就留空，别编 */
+const DEV_VENDORS = {
+  '046D': '罗技 Logitech',
+  '045E': '微软 Microsoft',
+  '04F2': '群光 Chicony',
+  '05AC': 'Apple',
+  '0B05': '华硕 ASUS',
+  '0C45': '松翰 Sonix',
+  '1532': '雷蛇 Razer',
+  '1B1C': '海盗船 Corsair',
+  '258A': '中颖 SINO WEALTH',
+  '2717': '小米 Xiaomi',
+  '3837': '迈从 MCHOSE',
+  '8087': '英特尔 Intel',
+  '2109': '威锋 VIA Labs',
+  '05E3': '创惟 Genesys Logic',
+  '0424': 'Microchip',
+  '1A40': 'Terminus',
+  '0781': '闪迪 SanDisk',
+  '0480': '东芝 Toshiba',
+  '1058': '西数 WD',
+  '0BC2': '希捷 Seagate',
+  '13FE': '金士顿 Kingston'
+};
+
+function devVendor(dev) {
+  const own = String(dev.vendor || '').trim();
+  if (own) return own;
+  return DEV_VENDORS[String(dev.vid || '').toUpperCase()] || '';
+}
+
+function devKinds(dev) {
+  const parts = String((dev && dev.kind) || '').split(',').filter(Boolean);
+  const order = ['keyboard', 'mouse', 'audio', 'gamepad', 'camera', 'storage', 'hub', 'other'];
+  const uniq = Array.from(new Set(parts.length ? parts : ['other']));
+  // 固定顺序：键盘在前、鼠标在后，列表和文案才不会一会儿一个样
+  uniq.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return uniq;
+}
+
+function devKindText(dev) {
+  return devKinds(dev).map((k) => DEV_KIND_TEXT[k] || DEV_KIND_TEXT.other).join(' · ');
+}
+
+function devCaps(dev) {
+  return String(dev.caps || '').split(',').filter(Boolean);
+}
+
+/* 连接方式：蓝牙 / 2.4G 接收器 / USB 有线 / 集线器上行 */
+function devConnText(dev) {
+  if (dev.conn === 'bt') return '蓝牙';
+  if (dev.kind === 'hub') return 'USB 扩展坞';
+  if (dev.conn === 'radio') return '2.4G 无线（接收器）';
+  return 'USB 有线';
+}
+
+/* 键鼠一体的设备（接收器、复合接口）两个 class 都在，图标按名字挑一个更像的 */
+function devIcon(dev) {
+  const kinds = devKinds(dev);
+  let pick = kinds[0] || 'other';
+  if (kinds.includes('keyboard') && kinds.includes('mouse')) {
+    pick = /mouse|鼠标/i.test(String(dev.name || '')) ? 'mouse' : 'keyboard';
+  }
+  const svg = DEV_ICONS[pick] || DEV_ICONS.other;
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+    stroke-linecap="round" stroke-linejoin="round">${svg}</svg>`;
+}
+
+/* 接在哪儿：本机口 / 经某个扩展坞的第几个口 */
+let devHubNames = {};   // 系统报文名「USB2.1 Hub」→ 人话「小米扩展坞（USB 2.0）」
+function devWhere(dev) {
+  const port = Number(dev.port);
+  const hasPort = Number.isFinite(port) && port > 0;
+  if (dev.conn === 'bt') return '蓝牙无线';
+  if (dev.kind === 'hub') return hasPort ? `插在本机 USB 口 ${port}` : 'USB 扩展坞';
+  if (dev.hub) return `${devHubNames[dev.hub] || dev.hub}${hasPort ? ` · 口 ${port}` : ''}`;
+  return hasPort ? `本机 USB 口 ${port}` : '';
+}
+
+function devSince(iso) {
+  const t = iso ? new Date(iso).getTime() : 0;
+  if (!t) return '';
+  const diff = Date.now() - t;
+  if (diff < 0) return '';
+  if (diff < 60000) return '刚刚接入';
+  if (diff < 3600000) return `已连接 ${Math.max(1, Math.floor(diff / 60000))} 分钟`;
+  if (diff < 86400000) return `已连接 ${Math.round(diff / 3600000)} 小时`;
+  const days = Math.floor(diff / 86400000);
+  if (days < 30) return `已连接 ${days} 天`;
+  return `已连接 ${Math.floor(days / 30)} 个月`;
+}
+
+function devSize(bytes) {
+  const b = Number(bytes) || 0;
+  if (!b) return '';
+  const gb = b / 1073741824;
+  return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB` : `${Math.round(gb)} GB`;
+}
+
+function devSpeedTag(dev) {
+  const s = `${dev.name || ''} ${dev.model || ''}`;
+  if (/USB\s*3/i.test(s)) return 'USB 3.2';
+  if (/USB\s*2/i.test(s)) return 'USB 2.0';
+  return '';
+}
+
+/* 扩展坞的报文名只有「USB2.1 Hub」这种干巴巴的字，列表里换成「小米扩展坞（USB 2.0）」 */
+function devTitle(dev) {
+  const name = String(dev.name || '未知设备');
+  if (dev.kind !== 'hub') return name;
+  const vendor = devVendor(dev);
+  const short = vendor ? vendor.split(' ')[0] : 'USB';
+  const tag = devSpeedTag(dev);
+  return `${short}扩展坞${tag ? `（${tag}）` : ''}`;
+}
+
+function devBatteryHTML(dev, online) {
+  const size = devSize(dev.size);
+  if (size) return `<span class="dev__batt is-none">${size}</span>`;
+  const raw = dev.battery;
+  if (raw === null || raw === undefined || raw === '') {
+    // 2.4G 接收器、USB 供电设备在 Windows 里没有电量属性，如实写「—」
+    const tip = dev.conn === 'radio'
+      ? '2.4G 接收器不向系统上报电量，读不到就是读不到'
+      : '这台设备不向 Windows 上报电量';
+    return `<span class="dev__batt is-none" title="${online ? tip : '设备不在线'}">电量 —</span>`;
+  }
+  const n = Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
+  const cls = n <= 15 ? 'is-crit' : n <= 35 ? 'is-low' : '';
+  return `<span class="dev__batt ${cls}" title="电量 ${n}%">
+    <span class="dev__battbar"><i style="width:${n}%"></i></span>${n}%</span>`;
+}
+
+/* 行右侧上格：扩展坞没有电量，位置让给「下游接了几台」 */
+function devRightTopHTML(dev, online) {
+  if (dev.kind === 'hub') {
+    const n = Number(dev.ifaces) || 0;
+    return `<span class="dev__batt is-none" title="这个集线器下游接了 ${n} 台设备">${n ? `${n} 台设备` : '空闲口'}</span>`;
+  }
+  return devBatteryHTML(dev, online);
+}
+
+/* CM 的 problem code → 人话。常见的那几个翻出来，别的给代码 */
+const DEV_PROBLEM_TEXT = {
+  0: '', 1: '未配置', 3: '驱动加载失败', 10: '无法启动', 12: '资源不足',
+  14: '需重启', 18: '需重新安装驱动', 19: '注册表损坏', 21: '正在移除',
+  22: '已禁用', 24: '设备未就绪', 28: '驱动未安装', 31: '驱动无法加载',
+  32: '驱动服务异常', 37: '驱动初始化失败', 39: '驱动损坏', 43: '设备报告故障',
+  45: '当前未接入'
+};
+
+function devProblemText(dev) {
+  const code = Number(dev.problem) || 0;
+  if (!code) return '';
+  return DEV_PROBLEM_TEXT[code] || `异常（代码 ${code}）`;
+}
+
+function devStateText(dev, online) {
+  if (!online) return '已拔下';
+  const bad = devProblemText(dev);
+  if (bad) return bad;
+  if (dev.conn === 'bt') return '已配对';
+  if (devKinds(dev).includes('storage')) return '已挂载';
+  if (dev.kind === 'hub') return '已连接';
+  return '在用';
+}
+
+/* 一行里放不下的（型号、接口数、能力）都收进详情页 */
+function devRowHTML(dev, online, isNew) {
+  const vendor = devVendor(dev);
+  const meta = dev.kind === 'hub'
+    ? ['扩展坞', String(dev.name || '')].filter(Boolean).join(' · ')
+    : [vendor, devKindText(dev), devConnText(dev)].filter(Boolean).join(' · ');
+  const sub = [devWhere(dev), devSince(dev.since)].filter(Boolean).join(' · ');
+  const name = devTitle(dev);
+  const tip = [name, dev.kind === 'hub' ? '' : String(dev.name || ''), meta, sub, online ? '' : '这台设备已经不在位了']
+    .filter(Boolean).join('\n');
+  return `
+    <div class="dev${online ? '' : ' is-off'}${isNew ? ' is-new' : ''}" data-id="${escapeAttr(dev.id)}" title="${escapeAttr(tip)}">
+      <span class="dev__ico">${devIcon(dev)}</span>
+      <span class="dev__main">
+        <b class="dev__name">${MD.escapeHTML(name)}</b>
+        <i class="dev__meta">${MD.escapeHTML(meta)}</i>
+        ${sub ? `<i class="dev__sub">${MD.escapeHTML(sub)}</i>` : ''}
+      </span>
+      <span class="dev__right">
+        ${devRightTopHTML(dev, online)}
+        <i class="dev__state">${devStateText(dev, online)}</i>
+      </span>
+      <span class="dev__more" aria-hidden="true">›</span>
+    </div>`;
+}
+
+function devicesAgoText(at) {
+  const t = at ? new Date(at).getTime() : 0;
+  if (!t) return '';
+  const diff = Math.max(0, Date.now() - t);
+  if (diff < 15000) return '刚刚刷新';
+  if (diff < 60000) return `${Math.round(diff / 1000)} 秒前刷新`;
+  if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前刷新`;
+  return '数据较旧';
+}
+
+function renderDevices() {
+  if (!els.devList) return;
+  const on = state.devicesOn !== false;
+  const d = state.devices || {};
+  const all = Array.isArray(d.devices) ? d.devices.slice() : [];
+  const online = !!d.ok;
+
+  /* 排序：键鼠在前，其次是音频、手柄、存储，同类按名字排，列表位置才不会乱跳 */
+  const order = ['keyboard', 'mouse', 'audio', 'gamepad', 'camera', 'storage', 'hub', 'other'];
+  devHubNames = {};
+  all.forEach((x) => { if (x.kind === 'hub' && x.name) devHubNames[x.name] = devTitle(x); });
+  all.sort((a, b) => {
+    const ka = order.indexOf(devKinds(a)[0]);
+    const kb = order.indexOf(devKinds(b)[0]);
+    if (ka !== kb) return (ka < 0 ? 9 : ka) - (kb < 0 ? 9 : kb);
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN');
+  });
+
+  /* 插上 / 拔掉：拿上一帧的 id 集合比一下，第一次拿到数据时不弹 */
+  const ids = all.map((x) => x.id);
+  const fresh = new Set();
+  if (state.devSeen) {
+    const added = all.filter((x) => !state.devSeen.has(x.id));
+    const gone = Array.from(state.devSeen).filter((id) => !ids.includes(id));
+    added.forEach((x) => fresh.add(x.id));
+    if (added.length === 1 && gone.length === 0) toast(`已接入 ${added[0].name || '新设备'}`);
+    else if (added.length > 1 && gone.length === 0) toast(`接入了 ${added.length} 台设备`);
+    else if (gone.length && !added.length && state.tab === 'devices') toast('有设备已拔下');
+    else if (added.length && gone.length) toast('设备连接有变化');
+  }
+  state.devSeen = new Set(ids);
+  state.devFresh = fresh;
+
+  const sig = `${on ? 1 : 0}|${d.at || ''}|${all.map((x) => `${x.id}:${x.name}:${x.vendor}:${x.conn}:${x.hub}:${x.port}:${x.ifaces}:${x.caps}:${x.driver}:${x.battery}:${x.problem}`).join('|')}`;
+  if (sig !== state.devSig) {
+    state.devSig = sig;
+    const keepTop = els.devScroller.scrollTop;
+    if (!on) {
+      els.devList.innerHTML = '';
+    } else {
+      els.devList.innerHTML = all.map((x) => devRowHTML(x, true, fresh.has(x.id))).join('');
+      els.devScroller.scrollTop = keepTop;
+      // 入场动画只播一次，别在每帧重绘时反复抖
+      setTimeout(() => Array.from(els.devList.querySelectorAll('.is-new')).forEach((n) => n.classList.remove('is-new')), 700);
+    }
+  }
+
+  const n = all.length;
+  // 详情开着、那台设备却拔了（或面板被关掉）：把详情收起来，别停在旧数据上
+  if (devDetId && (!on || !all.some((x) => x.id === devDetId))) closeDevDetail();
+  els.devEmpty.hidden = on && n > 0;
+  els.devScroller.style.visibility = on && n > 0 ? 'visible' : 'hidden';
+  els.devEmpty.querySelector('p').textContent = on ? '没有检测到外接设备' : '设备面板已关闭';
+  els.devEmpty.querySelector('small').textContent = on
+    ? '插上键盘、鼠标、耳机或 U 盘，这里会自动出现'
+    : '到「设置 › 外接设备」里重新打开就能继续监测';
+
+  const head = els.devCount.parentElement;
+  if (head) head.classList.toggle('is-idle', !on || !online);
+  els.devCount.textContent = !on
+    ? '设备面板已关闭'
+    : online
+      ? `${n} 台外接设备`
+      : '正在识别…';
+  els.devAgo.textContent = !on ? '在设置里重新打开' : online ? devicesAgoText(d.at) : '正在扫描…';
+  els.devRefresh.disabled = !on;
+
+  // 吸附胶囊：台数 + 最近一台
+  if (els.dockDevCount) els.dockDevCount.textContent = String(n);
+  if (els.dockDevTitle) {
+    els.dockDevTitle.textContent = !on
+      ? '面板已关闭'
+      : n
+        ? `${all[0].name}${n > 1 ? ` 等 ${n} 台` : ''}`
+        : (online ? '暂无外接设备' : '正在识别…');
+  }
+  refreshDockTitle();
+}
+
+function setDevices(payload, on) {
+  if (payload) state.devices = payload;
+  if (typeof on === 'boolean') state.devicesOn = on;
+  renderDevices();
+}
+
+/* ---------------- 设备详情 ----------------
+   点一行展开这一台的完整信息：型号、厂商、连接方式、插在哪个口的哪一级、
+   声明了哪些功能、驱动、序列号、VID:PID、接入时间、电量和状态码。
+   列表里放不下的都在这儿，不再靠 hover 的 tooltip 猜。 */
+
+let devDetId = null;
+
+function devKV(label, value) {
+  return `<div class="devkv"><span class="devkv__k">${MD.escapeHTML(label)}</span>
+    <span class="devkv__v">${MD.escapeHTML(value)}</span></div>`;
+}
+
+function openDevDetail(id) {
+  const all = (state.devices && Array.isArray(state.devices.devices)) ? state.devices.devices : [];
+  const dev = all.find((x) => x.id === id);
+  if (!dev || !els.devDet) return;
+  devDetId = id;
+  const all2 = all.filter((x) => x.id !== id);
+  const vendor = devVendor(dev);
+  const caps = devCaps(dev).map((c) => DEV_CAP_TEXT[c] || c);
+  const conn = devConnText(dev);
+  const where = devWhere(dev);
+  const kids = dev.kind === 'hub' ? all2.filter((x) => x.hub === dev.name) : [];
+  const battery = dev.kind === 'hub'
+    ? '—（扩展坞由 USB 供电，没有电池）'
+    : devSize(dev.size)
+      ? `${devSize(dev.size)}（存储容量）`
+      : (dev.battery === null || dev.battery === undefined || dev.battery === ''
+        ? (dev.conn === 'radio' ? '读不到（2.4G 接收器不向系统上报）' : '读不到（这台设备不上报电量）')
+        : `${Math.round(Number(dev.battery))}%`);
+  const rows = [
+    devKV('设备名', devTitle(dev)),
+    dev.kind === 'hub' ? devKV('系统报文名', String(dev.name || '—')) : '',
+    devKV('型号 / 系统描述', String(dev.model || '—')),
+    devKV('厂商', vendor || `设备未提供（VID ${String(dev.vid || '—').toUpperCase()} 不在厂商表里）`),
+    devKV('类型', devKindText(dev)),
+    devKV('连接方式', conn),
+    devKV('所在位置', where || '—'),
+    dev.kind === 'hub'
+      ? devKV('下游设备', kids.length ? `${kids.length} 台：${kids.map((k) => devTitle(k)).join('、')}` : '暂时没有设备接在这个集线器上')
+      : devKV('USB 接口数', Number(dev.ifaces) ? `${dev.ifaces} 个接口` : '1 个接口'),
+    devKV('设备声明能力', caps.length ? caps.join('、') : '—'),
+    devKV('驱动', DEV_DRIVER_TEXT[dev.driver] ? `${DEV_DRIVER_TEXT[dev.driver]}（${dev.driver}）` : (dev.driver || '—')),
+    devKV('VID : PID', dev.vid ? `${String(dev.vid).toUpperCase()} : ${String(dev.pid).toUpperCase()}` : '—'),
+    devKV('序列号 / 地址', String(dev.serial || '—')),
+    devKV('接入时间', dev.since ? new Date(dev.since).toLocaleString('zh-CN') : '面板启动时已连接'),
+    devKV('电量', battery),
+    devKV('状态', `${devStateText(dev, true)}${Number(dev.problem) ? `（code ${Number(dev.problem)}）` : ''}`)
+  ];
+
+  let evidence = '';
+  if (dev.conn === 'radio') {
+    evidence = '判定为 2.4G 接收器的依据：设备名里带 Wireless / Receiver，或者一个 USB 设备同时提供键盘 + 鼠标 + 厂商自定义通道——这是一发多接收器的典型特征。接收器后面真正连着的那个键盘/鼠标，Windows 是看不到的。';
+  } else if (dev.kind === 'hub') {
+    evidence = `${dev.name || '这个集线器'} 是 USB 集线器节点（扩展坞/扩展器）。系统只报「USB2.1 Hub」这类通用名，厂商是靠着 VID ${String(dev.vid || '').toUpperCase()} 认出来的；接在它上面的设备，「所在位置」会写着经它连接。`;
+  } else if (dev.conn === 'usb' && devCaps(dev).includes('radio')) {
+    evidence = '这台设备带「无线射频控制」能力（HID 无线电控制集合），说明它本身支持 2.4G/无线模式；但当前是通过 USB 线直连的，所以按有线计算。';
+  } else if (dev.conn === 'bt') {
+    evidence = '蓝牙设备：系统按蓝牙地址聚合它的多个服务节点，电量由蓝牙协议上报。';
+  }
+
+  els.devDetTitle.textContent = devTitle(dev);
+  els.devDetBody.innerHTML = rows.join('') +
+    (evidence ? `<p class="devdet__note">${MD.escapeHTML(evidence)}</p>` : '') +
+    `<div class="devdet__acts">
+      <button class="minibtn" type="button" id="devDetCopy">复制信息</button>
+      <button class="minibtn" type="button" id="devDetMgr">设备管理器</button>
+    </div>`;
+  els.devDet.hidden = false;
+  requestAnimationFrame(() => els.devDet.classList.add('is-on'));
+
+  const copy = els.devDetBody.querySelector('#devDetCopy');
+  if (copy) {
+    copy.addEventListener('click', async () => {
+      const text = rows.map((r) => r.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).join('\n');
+      try {
+        await navigator.clipboard.writeText(`${dev.name}\n${text}`);
+        toast('设备信息已复制');
+      } catch {
+        toast('复制失败');
+      }
+    });
+  }
+  const mgr = els.devDetBody.querySelector('#devDetMgr');
+  if (mgr) mgr.addEventListener('click', () => api.openDeviceManager && api.openDeviceManager());
+}
+
+function closeDevDetail() {
+  if (!els.devDet || els.devDet.hidden) return;
+  devDetId = null;
+  els.devDet.classList.remove('is-on');
+  setTimeout(() => { if (!devDetId) els.devDet.hidden = true; }, 180);
+}
+
 function setTab(tab) {
-  state.tab = tab === 'music' ? 'music' : tab === 'clip' ? 'clip' : 'todo';
+  state.tab = tab === 'music' ? 'music' : tab === 'clip' ? 'clip' : tab === 'devices' ? 'devices' : 'todo';
   els.card.dataset.tab = state.tab;
   Array.from(els.tabs.querySelectorAll('.tab')).forEach((b) => {
     b.classList.toggle('is-active', b.dataset.tab === state.tab);
@@ -1176,6 +1651,8 @@ function setTab(tab) {
   els.viewTodo.hidden = state.tab !== 'todo';
   els.viewMusic.hidden = state.tab !== 'music';
   els.viewClip.hidden = state.tab !== 'clip';
+  els.viewDevices.hidden = state.tab !== 'devices';
+  if (state.tab !== 'devices') closeDevDetail();
   // 音乐监听进程没人用时会自己休眠（省 70MB），点进音乐页就把它叫醒；
   // 拿回来的是主进程缓存的那一份，先画上，真数据几百毫秒后补
   if (state.tab === 'music' && api.ensureNow) {
@@ -1190,6 +1667,7 @@ function setTab(tab) {
   }
   render();
   renderClip();
+  renderDevices();
   renderHeader();
   /* 从别的分类切过来时音乐页刚显示出来，高度还是 0，歌词要重新算一次位置 */
   if (state.tab === 'music') {
@@ -1801,7 +2279,8 @@ function applyModeEvent(payload) {
     padx: payload.padx || 0,
     padt: payload.padt || 0,
     padb: payload.padb || 0,
-    openH: payload.openH || 0
+    openH: payload.openH || 0,
+    side: payload.side || 'top'
   };
   layout();
   // 切换动画的时长由主进程给（正常 560ms，TK_SLOW 调试时会拉长），
@@ -2100,6 +2579,34 @@ els.tabs.addEventListener('click', (e) => {
   const btn = e.target.closest('.tab');
   if (!btn || btn.dataset.tab === state.tab) return;
   setTab(btn.dataset.tab);
+});
+
+/* 设备页的两颗按钮 */
+els.devRefresh.addEventListener('click', async () => {
+  els.devRefresh.disabled = true;
+  try {
+    await api.refreshDevices();
+    toast('正在重新扫描外接设备…');
+  } catch {
+    toast('刷新失败');
+  } finally {
+    setTimeout(() => { els.devRefresh.disabled = state.devicesOn === false; }, 1500);
+  }
+});
+
+els.devMore.addEventListener('click', () => {
+  if (api.openDeviceManager) api.openDeviceManager();
+});
+
+/* 点一台设备 → 从下沿滑出详情层；点遮罩以外或按 Esc 关掉 */
+els.devList.addEventListener('click', (e) => {
+  const row = e.target.closest('.dev');
+  if (!row) return;
+  openDevDetail(row.dataset.id);
+});
+if (els.devDetClose) els.devDetClose.addEventListener('click', closeDevDetail);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && devDetId) closeDevDetail();
 });
 
 /* 播放控制 */
@@ -2810,6 +3317,32 @@ function buildOutline() {
   paintOutline();
 }
 
+/* 吸附位置：三选一的小分段控件（顶部正中 / 左侧 / 右侧） */
+function makeSeg(key, options) {
+  const wrap = document.createElement('div');
+  wrap.className = 'seg3';
+  // 老设置文件里可能还没有这个键，默认落在第一项上，别三段全灰
+  const cur = state.settings[key] === undefined ? options[0].value : state.settings[key];
+  state.settings[key] = cur;
+  const btns = options.map((opt) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'seg3__btn';
+    b.textContent = opt.label;
+    b.title = opt.hint || '';
+    b.setAttribute('aria-pressed', String(cur === opt.value));
+    b.addEventListener('click', () => {
+      if (state.settings[key] === opt.value) return;
+      state.settings[key] = opt.value;
+      btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      api.updateSettings({ [key]: opt.value });
+    });
+    return b;
+  });
+  wrap.append(...btns);
+  return wrap;
+}
+
 function makeSlider(key, min, max, step, unit, digits) {
   const wrap = document.createElement('div');
   wrap.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px';
@@ -2850,6 +3383,12 @@ function makeSwitch(key) {
     state.settings[key] = next;
     api.updateSettings({ [key]: next });
     paintDockSet();
+    // 设备面板的开关直接决定那一页显示什么（关了要显示「已关闭」并停掉刷新按钮）
+    if (key === 'devicesOn') {
+      state.devicesOn = next;
+      renderDevices();
+      renderHeader();
+    }
   });
   return btn;
 }
@@ -3143,6 +3682,15 @@ function buildPanel() {
   /* ------- 行为 ------- */
   body.append(sectionTitle('行为', 'behavior'));
   body.append(setRow('吸附顶部（悬停展开）', makeSwitch('dock')));
+  body.append(setRow('吸附位置', makeSeg('dockSide', [
+    { value: 'top', label: '顶部', hint: '浮在屏幕顶部正中' },
+    { value: 'left', label: '左侧', hint: '竖着贴屏幕左边' },
+    { value: 'right', label: '右侧', hint: '竖着贴屏幕右边' }
+  ])));
+  const sideNote = document.createElement('div');
+  sideNote.className = 'note';
+  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来；换位置会立刻生效，下次启动还是这个位置。';
+  body.append(sideNote);
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
   body.append(setRow('待办到点提醒', makeSwitch('remind')));
   const remindNote = document.createElement('div');
@@ -3199,6 +3747,18 @@ function buildPanel() {
     `文字存进 clipboard.json，图片存进同目录的 clips/（长边压到 1280 以内，当前 ${cstat.imageCount} 张、占 ${clipSize(cstat.imageBytes)}）。` +
     '单条文字超过 2 万字符会跳过；超出上限的旧记录连图片文件一起删掉。';
   body.append(clipNote);
+
+  /* ------- 外接设备 ------- */
+  body.append(sectionTitle('外接设备', 'devices'));
+  body.append(setRow('监测外接设备', makeSwitch('devicesOn')));
+  body.append(setRow('扫描间隔', makeSlider('devicesTick', 2, 30, 1, ' 秒', 0)));
+  const devNote = document.createElement('div');
+  devNote.className = 'note';
+  devNote.textContent =
+    '外接键盘、鼠标、耳机、手柄、U 盘插上就会出现在「设备」里，拔掉也会自己消失。' +
+    '插上 / 拔掉时顺便弹一句提示。电量只有蓝牙这类会上报的设备才有，2.4G 接收器读不到就写「电量 —」。' +
+    '关掉这一项会停掉后台的监听进程（省几十 MB 内存）。';
+  body.append(devNote);
 
   /* ------- 数据源 ------- */
   body.append(sectionTitle('数据源', 'source'));
@@ -3527,9 +4087,23 @@ async function init() {
   state.now = data.now || null;
   state.nowAt = Date.now();
   if (data.clip) state.clip = data.clip;
+  state.devices = data.devices || null;
+  state.devicesOn = data.devicesOn !== false;
   layout();
   render();
   renderClip();
+  renderDevices();
+
+  /* 设备列表：主进程推一帧就画一帧；同时每 10 秒刷一次「x 秒前刷新」这类时间文案 */
+  api.onDevices((payload) => setDevices(payload));
+  setInterval(() => {
+    if (state.tab !== 'devices') return;
+    els.devAgo.textContent = state.devicesOn === false
+      ? '在设置里重新打开'
+      : state.devices && state.devices.ok
+        ? devicesAgoText(state.devices.at)
+        : '正在扫描…';
+  }, 10000);
 
   // 到点提醒由主进程守着（窗口收起来后渲染层计时不准），到点推过来再摆现场
 
