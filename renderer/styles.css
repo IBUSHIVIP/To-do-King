@@ -2688,6 +2688,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   font: inherit;
   font-size: var(--fs-caption);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--dur-fast) ease;
 }

@@ -79,6 +79,69 @@ public static class TdkDev
     [DllImport("cfgmgr32.dll")]
     static extern int CM_Get_DevNode_Status(out uint status, out uint problem, uint devInst, int flags);
 
+    // ---- 2.4G mouse battery: the receiver exposes one vendor feature report
+    //      (id 0x0F, 33 bytes) and Windows has no battery property at all for it,
+    //      so the level has to come straight out of that frame. Offset inferred
+    //      from the vendor tool (CBMouse.exe, also HidD_GetFeature/SetFeature).
+    [DllImport("setupapi.dll", EntryPoint = "SetupDiGetClassDevsW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr SetupDiGetClassDevsGuid(ref Guid guid, IntPtr enumerator, IntPtr hwnd, int flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr devInfo, ref Guid guid, int index, IntPtr data);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, IntPtr data, IntPtr detail, int size, out int required, IntPtr info);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    static extern bool HidD_GetAttributes(IntPtr handle, byte[] attr);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    static extern bool HidD_GetFeature(IntPtr handle, byte[] buffer, int length);
+
+    public static byte[] VendorStatus(int vid, int pid)
+    {
+        Guid hid = new Guid("4d1e55b2-f16f-11cf-88cb-001111000030");
+        IntPtr set = SetupDiGetClassDevsGuid(ref hid, IntPtr.Zero, IntPtr.Zero, 0x12);
+        if (set == new IntPtr(-1)) return null;
+        IntPtr data = Marshal.AllocHGlobal(64);
+        byte[] found = null;
+        for (int i = 0; ; i++)
+        {
+            Marshal.WriteInt32(data, 32);
+            if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref hid, i, data)) break;
+            int need;
+            SetupDiGetDeviceInterfaceDetail(set, data, IntPtr.Zero, 0, out need, IntPtr.Zero);
+            if (need <= 0) continue;
+            IntPtr buf = Marshal.AllocHGlobal(need);
+            Marshal.WriteInt32(buf, IntPtr.Size == 8 ? 8 : 6);
+            string path = null;
+            if (SetupDiGetDeviceInterfaceDetail(set, data, buf, need, out need, IntPtr.Zero))
+                path = Marshal.PtrToStringUni(new IntPtr(buf.ToInt64() + 4));
+            Marshal.FreeHGlobal(buf);
+            if (path == null) continue;
+            IntPtr h = CreateFileW(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (h == new IntPtr(-1)) continue;
+            byte[] attr = new byte[12];
+            if (HidD_GetAttributes(h, attr) && BitConverter.ToUInt16(attr, 4) == vid && BitConverter.ToUInt16(attr, 6) == pid)
+            {
+                byte[] feat = new byte[33];
+                feat[0] = 0x0F;                 // the only feature report this receiver has
+                if (HidD_GetFeature(h, feat, feat.Length)) found = feat;
+            }
+            CloseHandle(h);
+            if (found != null) break;
+        }
+        Marshal.FreeHGlobal(data);
+        SetupDiDestroyDeviceInfoList(set);
+        return found;
+    }
+
     static readonly DEVPROPKEY KeyBusDesc = MakeKey("540B947E-8B40-45BC-A8A2-6A0B894CBDA2", 4);
     static readonly DEVPROPKEY KeyLocation = MakeKey("A45C254E-DF1C-4EFD-8020-67D146A850E0", 15);
     static readonly DEVPROPKEY KeyArrival = MakeKey("83DA6326-97A6-4088-9453-A1923F573B29", 6);
@@ -560,11 +623,34 @@ function New-Dev($n, $kind, $conn, $vid, $pid2, $serial, $ifaces, $caps, $battAr
     since = $since
     problem = $problem
     battery = $battery
+    battFrom = ''
   }
+}
+
+# Vendor report battery for 2.4G receivers / wired mice (cached 60s per vid:pid
+# so a 5s tick does not keep reopening HID handles)
+$vendorBatt = @{}
+
+function Get-VendorBattery([int]$vidNum, [int]$pidNum) {
+  $key = ('{0:X4}:{1:X4}' -f $vidNum, $pidNum)
+  $slot = $script:vendorBatt[$key]
+  if ($slot -and ((Get-Date) - $slot.at).TotalSeconds -le 60) { return $slot.lvl }
+  $lvl = $null
+  $feat = [TdkDev]::VendorStatus($vidNum, $pidNum)
+  if ($feat -and $feat.Length -ge 33 -and $feat[0] -eq 0x0F) {
+    $v = [int]$feat[18]
+    if ($v -ge 0 -and $v -le 100) { $lvl = $v }
+  }
+  $script:vendorBatt[$key] = @{ lvl = $lvl; at = (Get-Date) }
+  return $lvl
 }
 
 $diskCache = $null
 $diskAt = [datetime]::MinValue
+
+# Vendors known to report the mouse battery inside a feature report:
+# MCHOSE (LB-M1 Pro family, VID 088D)
+$MouseVendorVids = @('088D')
 
 function Get-Disks([switch]$Force) {
   if (-not $Force -and $script:diskCache -ne $null -and ((Get-Date) - $script:diskAt).TotalSeconds -lt 30) {
@@ -577,7 +663,7 @@ function Get-Disks([switch]$Force) {
         id = "DISK\$($d.SerialNumber)"; name = $model; model = $model; vendor = ''; mfg = ''
         kind = 'storage'; conn = 'usb'; vid = ''; pid = ''; serial = [string]$d.SerialNumber
         port = -1; hub = ''; ifaces = 0; caps = ''; driver = 'disk'; since = ''
-        problem = 0; battery = $null; size = [int64]$d.Size
+        problem = 0; battery = $null; battFrom = ''; size = [int64]$d.Size
       })
   }
   $script:diskCache = $rows
@@ -590,6 +676,14 @@ function Scan([switch]$Force) {
   $script:byIdCache = @{}
   foreach ($n in $nodes) { $script:byIdCache[[string]$n.Id] = $n }
   $devices = Build-Devices $nodes
+  # 2.4G receiver / wired mouse: Windows has no battery property, read the vendor frame
+  foreach ($d in $devices) {
+    if ($d.battery -ne $null) { continue }
+    if (-not $d.vid) { continue }
+    if ($MouseVendorVids -notcontains ([string]$d.vid).ToUpper()) { continue }
+    $lvl = Get-VendorBattery ([Convert]::ToInt32([string]$d.vid, 16)) ([Convert]::ToInt32([string]$d.pid, 16))
+    if ($lvl -ne $null) { $d.battery = [int]$lvl; $d.battFrom = 'vendor' }
+  }
   foreach ($d in (Get-Disks -Force:$Force)) { $null = $devices.Add($d) }
   return $devices
 }

@@ -1244,7 +1244,7 @@ const DEV_KIND_TEXT = {
 /* 能力（caps）→ 中文。这些是设备自己声明能干什么，详情页逐条列出来 */
 const DEV_CAP_TEXT = {
   keyboard: '键盘输入', mouse: '鼠标输入', media: '多媒体按键', systemkey: '系统按键',
-  vendor: '厂商自定义通道', radio: '无线射频控制', audio: '音频', gamepad: '手柄', camera: '摄像头'
+  vendor: '厂商自定义通道', radio: '无线控制集合', audio: '音频', gamepad: '手柄', camera: '摄像头'
 };
 
 /* 驱动服务名 → 中文。认不出来的原样显示，不硬编 */
@@ -1376,6 +1376,18 @@ function devTitle(dev) {
   return `${short}扩展坞${tag ? `（${tag}）` : ''}`;
 }
 
+/* 电量是从哪读来的：蓝牙走 Windows 的蓝牙电池属性，蓝牙外设才有 */
+function devBattSrcText(dev) {
+  if (devSize(dev.size)) return '容量（不是电量）';
+  if (dev.battery === null || dev.battery === undefined || dev.battery === '') {
+    if (dev.conn === 'radio') return '2.4G 接收器不转发电量';
+    if (dev.conn === 'bt') return '系统没读到电池属性';
+    return 'USB 有线不上报电量';
+  }
+  if (dev.battFrom === 'vendor') return '厂商协议报文（0x0F 状态帧）';
+  return dev.conn === 'bt' ? '蓝牙电池服务' : '系统电池属性';
+}
+
 function devBatteryHTML(dev, online) {
   const size = devSize(dev.size);
   if (size) return `<span class="dev__batt is-none">${size}</span>`;
@@ -1383,13 +1395,18 @@ function devBatteryHTML(dev, online) {
   if (raw === null || raw === undefined || raw === '') {
     // 2.4G 接收器、USB 供电设备在 Windows 里没有电量属性，如实写「—」
     const tip = dev.conn === 'radio'
-      ? '2.4G 接收器不向系统上报电量，读不到就是读不到'
-      : '这台设备不向 Windows 上报电量';
+      ? '2.4G 接收器不向系统转发电量；把这台鼠标切到蓝牙通道，Windows 就会上报百分比'
+      : dev.conn === 'bt'
+        ? '系统没读到电池属性（设备可能没暴露电池服务）'
+        : 'USB 有线连接不向 Windows 上报电量';
     return `<span class="dev__batt is-none" title="${online ? tip : '设备不在线'}">电量 —</span>`;
   }
   const n = Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
   const cls = n <= 15 ? 'is-crit' : n <= 35 ? 'is-low' : '';
-  return `<span class="dev__batt ${cls}" title="电量 ${n}%">
+  const from = dev.battFrom === 'vendor'
+    ? `（厂商状态报文，接收器不向 Windows 转发电量，这个数是直接问接收器要的）`
+    : '';
+  return `<span class="dev__batt ${cls}" title="电量 ${n}%${from}">
     <span class="dev__battbar"><i style="width:${n}%"></i></span>${n}%</span>`;
 }
 
@@ -1576,7 +1593,9 @@ function openDevDetail(id) {
     : devSize(dev.size)
       ? `${devSize(dev.size)}（存储容量）`
       : (dev.battery === null || dev.battery === undefined || dev.battery === ''
-        ? (dev.conn === 'radio' ? '读不到（2.4G 接收器不向系统上报）' : '读不到（这台设备不上报电量）')
+        ? (dev.conn === 'radio'
+          ? '读不到（接收器不转发电量；鼠标切到蓝牙通道就能读到）'
+          : dev.conn === 'bt' ? '读不到（这台设备没暴露电池服务）' : '读不到（USB 有线不上报电量）')
         : `${Math.round(Number(dev.battery))}%`);
   const rows = [
     devKV('设备名', devTitle(dev)),
@@ -1595,18 +1614,22 @@ function openDevDetail(id) {
     devKV('序列号 / 地址', String(dev.serial || '—')),
     devKV('接入时间', dev.since ? new Date(dev.since).toLocaleString('zh-CN') : '面板启动时已连接'),
     devKV('电量', battery),
+    devKV('电量来源', devBattSrcText(dev)),
     devKV('状态', `${devStateText(dev, true)}${Number(dev.problem) ? `（code ${Number(dev.problem)}）` : ''}`)
   ];
 
   let evidence = '';
   if (dev.conn === 'radio') {
-    evidence = '判定为 2.4G 接收器的依据：设备名里带 Wireless / Receiver，或者一个 USB 设备同时提供键盘 + 鼠标 + 厂商自定义通道——这是一发多接收器的典型特征。接收器后面真正连着的那个键盘/鼠标，Windows 是看不到的。';
+    evidence = '判定为 2.4G 接收器的依据：设备名里带 Wireless / Receiver，或者一个 USB 设备同时提供键盘 + 鼠标 + 厂商自定义通道——这是一发多接收器的典型特征。接收器后面真正连着的那个键盘/鼠标，Windows 是看不到的；'
+      + (dev.battFrom === 'vendor'
+        ? '电量是直接向接收器索取它的厂商状态报文（HID feature report 0x0F）读出来的，属于厂商私有协议，不是 Windows 的电池服务。'
+        : '所以电量也读不到（接收器不转发电量）；那台鼠标切成蓝牙通道后，Windows 会通过蓝牙电池服务上报百分比。');
   } else if (dev.kind === 'hub') {
     evidence = `${dev.name || '这个集线器'} 是 USB 集线器节点（扩展坞/扩展器）。系统只报「USB2.1 Hub」这类通用名，厂商是靠着 VID ${String(dev.vid || '').toUpperCase()} 认出来的；接在它上面的设备，「所在位置」会写着经它连接。`;
   } else if (dev.conn === 'usb' && devCaps(dev).includes('radio')) {
-    evidence = '这台设备带「无线射频控制」能力（HID 无线电控制集合），说明它本身支持 2.4G/无线模式；但当前是通过 USB 线直连的，所以按有线计算。';
+    evidence = '这台设备声明里有「无线控制集合」——它只是 HID 里的一个用途，不代表真的支持无线（Mix 87-III 只支持有线，也带这个集合）。所以连接方式只按实际插着的接口判断，不拿这个集合当无线证据。';
   } else if (dev.conn === 'bt') {
-    evidence = '蓝牙设备：系统按蓝牙地址聚合它的多个服务节点，电量由蓝牙协议上报。';
+    evidence = '蓝牙设备：系统按蓝牙地址聚合它的多个服务节点，电量来自蓝牙电池服务（就是 Windows 设置里显示的那个百分比）。';
   }
 
   els.devDetTitle.textContent = devTitle(dev);
