@@ -66,11 +66,6 @@ contextBridge.exposeInMainWorld('todoApi', {
   setClip: (patch) => ipcRenderer.invoke('clip:set', patch),
   revealClip: () => ipcRenderer.invoke('clip:reveal'),
 
-  /* 外接设备 */
-  getDevices: () => ipcRenderer.invoke('devices:get'),
-  refreshDevices: () => ipcRenderer.invoke('devices:refresh'),
-  openDeviceManager: () => ipcRenderer.invoke('devices:manager'),
-
   /* 自动更新 */
   updateStatus: () => ipcRenderer.invoke('update:status'),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
@@ -86,7 +81,6 @@ contextBridge.exposeInMainWorld('todoApi', {
   onLyric: (cb) => ipcRenderer.on('ui:lyric', (_e, data) => cb(data)),
 
   onClip: (cb) => ipcRenderer.on('ui:clip', (_e, data) => cb(data)),
-  onDevices: (cb) => ipcRenderer.on('ui:devices', (_e, data) => cb(data)),
 
   onMdChanged: (cb) => ipcRenderer.on('md:changed', (_e, data) => cb(data)),
   onSettings: (cb) => ipcRenderer.on('ui:settings', (_e, data) => cb(data)),
