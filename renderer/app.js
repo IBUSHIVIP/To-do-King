@@ -2366,22 +2366,26 @@ els.card.addEventListener('pointermove', (e) => {
   state.pointerY = e.clientY;
 });
 
-els.dock.addEventListener('click', () => {
+els.dock.addEventListener('click', (e) => {
   // 刚拖完那一下不算点击（松手时浏览器还会补一个 click）
   if (Date.now() - (state.dragEndedAt || 0) < 400) return;
+  // 抓手段上按一下只是「准备拖」，不该把面板弹开
+  if (e.target && e.target.closest && e.target.closest('.dock__grip')) return;
   api.setMode('open');
 });
 
 /* ---------------- 拖胶囊换边 ----------------
-   按住小条拖到屏幕任意边缘，松手时主进程按最近的边吸附并记住位置。
-   位移超过 4px 才算拖，否则仍然当点击（点一下展开）。 */
+   按住屏幕沿那一条抓手段拖到任意边缘，松手时主进程按最近的边吸附并记住位置。
+   只认抓手段：别的位置一悬停面板就展开了，根本按不住（这也是以前「拖不动」的原因）。
+   位移超过 4px 才算拖。 */
 let dockPress = null;
 
 els.dock.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (state.mode !== 'dock') return;
+  if (!(e.target && e.target.closest && e.target.closest('.dock__grip'))) return;
   dockPress = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false };
-  try { els.dock.setPointerCapture(e.pointerId); } catch { /* 个别环境不支持就算了 */ }
+  try { e.target.setPointerCapture(e.pointerId); } catch { /* 个别环境不支持就算了 */ }
 });
 
 els.dock.addEventListener('pointermove', (e) => {
@@ -3769,7 +3773,7 @@ function buildPanel() {
   ])));
   const sideNote = document.createElement('div');
   sideNote.className = 'note';
-  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来；或者直接按住小条拖到屏幕任意一条边，松手就吸在那里（拖到哪儿就记在哪儿，换块屏幕也行）。';
+  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来。要换边就按住贴屏幕沿的那一条（鼠标停在上面不会展开，按住往别的边一拖，松手就吸在那里，拖到哪儿就记在哪儿，换块屏幕也行）。';
   body.append(sideNote);
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
   body.append(setRow('待办到点提醒', makeSwitch('remind')));
