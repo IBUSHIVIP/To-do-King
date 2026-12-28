@@ -372,20 +372,21 @@ function layout() {
   const padx = g.padx || 0;
   const padt = g.padt || 0;
   const padb = g.padb || 0;
-  const side = g.side === 'left' || g.side === 'right' ? g.side : 'top';
+  const side = ['left', 'right', 'bottom'].includes(g.side) ? g.side : 'top';
   els.card.dataset.side = side;
-  if (side === 'top') {
-    els.stage.style.left = `${padx}px`;
-    els.stage.style.top = `${padt}px`;
-    els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
-    els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
-  } else {
+  if (side === 'left' || side === 'right') {
     // 侧边吸附：留白全写在 CSS 的绝对偏移里（见 styles.css 的 data-side 段），
     // 舞台直接铺满窗口，缩放仍然由 --zoom 统一处理
     els.stage.style.left = '0px';
     els.stage.style.top = '0px';
     els.stage.style.width = `calc(100% / ${z})`;
     els.stage.style.height = `calc(100% / ${z})`;
+  } else {
+    // 顶 / 底吸附：舞台按留白内缩，底部那份留白在下面（胶囊贴屏幕下沿）
+    els.stage.style.left = `${padx}px`;
+    els.stage.style.top = `${padt}px`;
+    els.stage.style.width = `calc((100% - ${padx * 2}px) / ${z})`;
+    els.stage.style.height = `calc((100% - ${padt + padb}px) / ${z})`;
   }
   document.documentElement.style.setProperty('--zoom', String(z));
   // 展开态的逻辑高度：面板按这个高度排版一次，之后窗口长高只是把
@@ -1244,7 +1245,8 @@ const DEV_KIND_TEXT = {
 /* 能力（caps）→ 中文。这些是设备自己声明能干什么，详情页逐条列出来 */
 const DEV_CAP_TEXT = {
   keyboard: '键盘输入', mouse: '鼠标输入', media: '多媒体按键', systemkey: '系统按键',
-  vendor: '厂商自定义通道', radio: '无线控制集合', audio: '音频', gamepad: '手柄', camera: '摄像头'
+  vendor: '厂商自定义通道', radio: '无线控制集合', audio: '音频', gamepad: '手柄', camera: '摄像头',
+  btradio: '蓝牙设备节点'
 };
 
 /* 驱动服务名 → 中文。认不出来的原样显示，不硬编 */
@@ -1255,6 +1257,10 @@ const DEV_DRIVER_TEXT = {
   usbvideo: 'USB 摄像头驱动',
   USBHUB3: 'USB 集线器驱动',
   BTHUSB: '蓝牙无线电驱动',
+  BthA2dp: '蓝牙音频（A2DP）',
+  BthHFEnum: '蓝牙免手持（HFP）',
+  BthAvrcp: '蓝牙遥控（AVRCP）',
+  HidBth: '蓝牙 HID 输入',
   disk: '磁盘驱动',
   usbprint: 'USB 打印驱动',
   usbser: 'USB 串口驱动'
@@ -1381,11 +1387,11 @@ function devBattSrcText(dev) {
   if (devSize(dev.size)) return '容量（不是电量）';
   if (dev.battery === null || dev.battery === undefined || dev.battery === '') {
     if (dev.conn === 'radio') return '2.4G 接收器不转发电量';
-    if (dev.conn === 'bt') return '系统没读到电池属性';
+    if (dev.conn === 'bt') return '这次没上报（部分耳机只在刚连上时报一次）';
     return 'USB 有线不上报电量';
   }
   if (dev.battFrom === 'vendor') return '厂商协议报文（0x0F 状态帧）';
-  return dev.conn === 'bt' ? '蓝牙电池服务' : '系统电池属性';
+  return dev.conn === 'bt' ? '系统蓝牙电量（耳机经免手持通道上报）' : '系统电池属性';
 }
 
 function devBatteryHTML(dev, online) {
@@ -1397,7 +1403,7 @@ function devBatteryHTML(dev, online) {
     const tip = dev.conn === 'radio'
       ? '2.4G 接收器不向系统转发电量；把这台鼠标切到蓝牙通道，Windows 就会上报百分比'
       : dev.conn === 'bt'
-        ? '系统没读到电池属性（设备可能没暴露电池服务）'
+        ? '这台耳机这次没有上报电量（多数耳机只在刚连上时上报一次）'
         : 'USB 有线连接不向 Windows 上报电量';
     return `<span class="dev__batt is-none" title="${online ? tip : '设备不在线'}">电量 —</span>`;
   }
@@ -1438,7 +1444,8 @@ function devStateText(dev, online) {
   if (!online) return '已拔下';
   const bad = devProblemText(dev);
   if (bad) return bad;
-  if (dev.conn === 'bt') return '已配对';
+  // 蓝牙这一条只在节点在线时才出现，所以是「已连接」，不是「已配对」
+  if (dev.conn === 'bt') return '已连接';
   if (devKinds(dev).includes('storage')) return '已挂载';
   if (dev.kind === 'hub') return '已连接';
   return '在用';
@@ -1595,23 +1602,27 @@ function openDevDetail(id) {
       : (dev.battery === null || dev.battery === undefined || dev.battery === ''
         ? (dev.conn === 'radio'
           ? '读不到（接收器不转发电量；鼠标切到蓝牙通道就能读到）'
-          : dev.conn === 'bt' ? '读不到（这台设备没暴露电池服务）' : '读不到（USB 有线不上报电量）')
+          : dev.conn === 'bt' ? '读不到（这台耳机这次没有上报电量）' : '读不到（USB 有线不上报电量）')
         : `${Math.round(Number(dev.battery))}%`);
   const rows = [
     devKV('设备名', devTitle(dev)),
     dev.kind === 'hub' ? devKV('系统报文名', String(dev.name || '—')) : '',
     devKV('型号 / 系统描述', String(dev.model || '—')),
-    devKV('厂商', vendor || `设备未提供（VID ${String(dev.vid || '—').toUpperCase()} 不在厂商表里）`),
+    devKV('厂商', vendor || (dev.conn === 'bt'
+      ? '系统没报（蓝牙设备通常只报名字，不报厂商）'
+      : `设备未提供（VID ${String(dev.vid || '—').toUpperCase()} 不在厂商表里）`)),
     devKV('类型', devKindText(dev)),
     devKV('连接方式', conn),
     devKV('所在位置', where || '—'),
     dev.kind === 'hub'
       ? devKV('下游设备', kids.length ? `${kids.length} 台：${kids.map((k) => devTitle(k)).join('、')}` : '暂时没有设备接在这个集线器上')
-      : devKV('USB 接口数', Number(dev.ifaces) ? `${dev.ifaces} 个接口` : '1 个接口'),
+      : dev.conn === 'bt'
+        ? devKV('USB 接口数', '—（蓝牙无线，不占 USB 口）')
+        : devKV('USB 接口数', Number(dev.ifaces) ? `${dev.ifaces} 个接口` : '1 个接口'),
     devKV('设备声明能力', caps.length ? caps.join('、') : '—'),
     devKV('驱动', DEV_DRIVER_TEXT[dev.driver] ? `${DEV_DRIVER_TEXT[dev.driver]}（${dev.driver}）` : (dev.driver || '—')),
     devKV('VID : PID', dev.vid ? `${String(dev.vid).toUpperCase()} : ${String(dev.pid).toUpperCase()}` : '—'),
-    devKV('序列号 / 地址', String(dev.serial || '—')),
+    devKV(dev.conn === 'bt' ? '蓝牙地址' : '序列号 / 地址', String(dev.serial || '—')),
     devKV('接入时间', dev.since ? new Date(dev.since).toLocaleString('zh-CN') : '面板启动时已连接'),
     devKV('电量', battery),
     devKV('电量来源', devBattSrcText(dev)),
@@ -1629,7 +1640,10 @@ function openDevDetail(id) {
   } else if (dev.conn === 'usb' && devCaps(dev).includes('radio')) {
     evidence = '这台设备声明里有「无线控制集合」——它只是 HID 里的一个用途，不代表真的支持无线（Mix 87-III 只支持有线，也带这个集合）。所以连接方式只按实际插着的接口判断，不拿这个集合当无线证据。';
   } else if (dev.conn === 'bt') {
-    evidence = '蓝牙设备：系统按蓝牙地址聚合它的多个服务节点，电量来自蓝牙电池服务（就是 Windows 设置里显示的那个百分比）。';
+    evidence = '蓝牙设备：系统把一只耳机的多个服务节点（设备节点、A2DP、AVRCP、免手持、GATT）按蓝牙地址聚合成一条，名字取设备节点上的友好名，'
+      + (dev.battery === null || dev.battery === undefined || dev.battery === ''
+        ? '电量读不到——这只耳机这次没上报（多数耳机只在刚连上时上报一次，之后才由系统记下来）。'
+        : '电量是耳机自己经免手持（HFP）通道报给系统的，跟着就被记在这个耳机的「蓝牙电池」属性上——和 Windows 设置里显示的那个百分比是同一个来源。');
   }
 
   els.devDetTitle.textContent = devTitle(dev);
@@ -2303,7 +2317,9 @@ function applyModeEvent(payload) {
     padt: payload.padt || 0,
     padb: payload.padb || 0,
     openH: payload.openH || 0,
-    side: payload.side || 'top'
+    // 主进程个别事件（老版本的首帧）不带 side，这时沿用上一次的值，
+    // 不要回落成 top——否则侧边吸附会把胶囊横过来压在窗口角上
+    side: payload.side || (state.geometry && state.geometry.side) || 'top'
   };
   layout();
   // 切换动画的时长由主进程给（正常 560ms，TK_SLOW 调试时会拉长），
@@ -2351,8 +2367,48 @@ els.card.addEventListener('pointermove', (e) => {
 });
 
 els.dock.addEventListener('click', () => {
+  // 刚拖完那一下不算点击（松手时浏览器还会补一个 click）
+  if (Date.now() - (state.dragEndedAt || 0) < 400) return;
   api.setMode('open');
 });
+
+/* ---------------- 拖胶囊换边 ----------------
+   按住小条拖到屏幕任意边缘，松手时主进程按最近的边吸附并记住位置。
+   位移超过 4px 才算拖，否则仍然当点击（点一下展开）。 */
+let dockPress = null;
+
+els.dock.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  if (state.mode !== 'dock') return;
+  dockPress = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false };
+  try { els.dock.setPointerCapture(e.pointerId); } catch { /* 个别环境不支持就算了 */ }
+});
+
+els.dock.addEventListener('pointermove', (e) => {
+  if (!dockPress || dockPress.id !== e.pointerId || dockPress.dragging) return;
+  if (Math.abs(e.clientX - dockPress.x) + Math.abs(e.clientY - dockPress.y) < 4) return;
+  dockPress.dragging = true;
+  els.card.classList.add('is-dragging');
+  // 主进程开始跟着光标搬窗口（不靠这里的 mousemove：窗口自己也在动）
+  if (api.dragBegin) api.dragBegin();
+});
+
+function endDockPress(e) {
+  if (!dockPress) return;
+  const wasDrag = dockPress.dragging;
+  dockPress = null;
+  els.card.classList.remove('is-dragging');
+  try { if (e) els.dock.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+  if (wasDrag) {
+    state.dragEndedAt = Date.now();
+    if (api.dragEnd) api.dragEnd();
+    // 松手后光标还压在胶囊上，别立刻又悬停展开（主进程那边也会锁到鼠标移开为止）
+    state.hoverInAt = 0;
+  }
+}
+
+els.dock.addEventListener('pointerup', endDockPress);
+els.dock.addEventListener('pointercancel', endDockPress);
 
 /* ---------------- 滚动 ---------------- */
 
@@ -3704,15 +3760,16 @@ function buildPanel() {
 
   /* ------- 行为 ------- */
   body.append(sectionTitle('行为', 'behavior'));
-  body.append(setRow('吸附顶部（悬停展开）', makeSwitch('dock')));
+  body.append(setRow('吸附在屏幕边缘（悬停展开）', makeSwitch('dock')));
   body.append(setRow('吸附位置', makeSeg('dockSide', [
-    { value: 'top', label: '顶部', hint: '浮在屏幕顶部正中' },
+    { value: 'top', label: '顶部', hint: '横躺在屏幕顶边' },
+    { value: 'bottom', label: '底部', hint: '横躺在屏幕底边，面板往上展开' },
     { value: 'left', label: '左侧', hint: '竖着贴屏幕左边' },
     { value: 'right', label: '右侧', hint: '竖着贴屏幕右边' }
   ])));
   const sideNote = document.createElement('div');
   sideNote.className = 'note';
-  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来；换位置会立刻生效，下次启动还是这个位置。';
+  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来；或者直接按住小条拖到屏幕任意一条边，松手就吸在那里（拖到哪儿就记在哪儿，换块屏幕也行）。';
   body.append(sideNote);
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
   body.append(setRow('待办到点提醒', makeSwitch('remind')));

@@ -116,8 +116,22 @@ const SIDE = {
   padIn: 14      // 面板内侧留的透明余量
 };
 
+/* 四个边都能吸：上下横躺，左右竖贴 */
+const DOCK_SIDES = ['top', 'left', 'right', 'bottom'];
+
 function sideOf() {
-  return state.settings && state.settings.dockSide === 'right' ? 'right' : (state.settings && state.settings.dockSide === 'left' ? 'left' : 'top');
+  const s = state.settings && state.settings.dockSide;
+  return DOCK_SIDES.includes(s) ? s : 'top';
+}
+
+/* 拖到哪块屏幕就吸在哪块屏幕上：记住显示器 id，拔了/换了就回主屏 */
+function workArea() {
+  const want = String((state.settings && state.settings.dockDisplay) || '');
+  if (want) {
+    const d = screen.getAllDisplays().find((x) => String(x.id) === want);
+    if (d) return d.workArea;
+  }
+  return screen.getPrimaryDisplay().workArea;
 }
 
 const DEFAULTS = {
@@ -143,7 +157,9 @@ const DEFAULTS = {
   clipMax: 60,         // 最多保留多少条
   devicesOn: true,     // 外接设备面板（常驻 PowerShell 读 PnP）
   devicesTick: 5,      // 设备扫描间隔（秒），2–30
-  dockSide: 'top',     // 吸附位置：top 顶部正中 / left 屏幕左侧 / right 屏幕右侧
+  dockSide: 'top',     // 吸附位置：top 顶部 / left 左侧 / right 右侧 / bottom 底部（拖动胶囊也能改）
+  dockPos: 0.5,        // 沿这条边的位置 0–1：0 = 贴起点，1 = 贴终点，0.5 = 居中
+  dockDisplay: '',     // 吸附在哪块屏幕（显示器 id），空 = 主屏
   lastRunVersion: ''   // 上次跑的是哪个版本，升级后第一次启动要顺手清旧安装包
 };
 
@@ -466,13 +482,15 @@ function num(v, fallback, min, max) {
 }
 
 function metrics(mode) {
-  const wa = screen.getPrimaryDisplay().workArea;
+  const wa = workArea();
   const isOpen = mode === 'open';
   // 缩放对两种形态都生效，否则调过缩放后展开时宽度也会跟着变
   const k = num(state.settings.scale, 1, 0.8, 1.5);
   const side = sideOf();
+  // 沿边位置：窗口在「两端各留 gap」的可移动区间里按比例摆
+  const pos = num(state.settings.dockPos, 0.5, 0, 1);
 
-  if (side !== 'top') {
+  if (side === 'left' || side === 'right') {
     /* 左右吸附：窗口左上角固定（竖向不动，展开/收起时胶囊不跟着跳），
        只有「往内侧伸出去的那一半」在变——收起时只有窄窄一条，展开时整块面板 */
     const railT = Math.round(CARD.dock.h * k);       // 胶囊厚度 40
@@ -486,6 +504,10 @@ function metrics(mode) {
     const x = side === 'left'
       ? Math.round(wa.x + SIDE.gap - SIDE.padOut * k)
       : Math.round(wa.x + wa.width - SIDE.gap + SIDE.padOut * k - width);
+    // 竖着放：按「胶囊这条 400 长的边」算位置，展开/收起时胶囊不会跟着上下挪
+    const capLen = Math.round(CARD.dock.w * k);
+    const roomY = Math.max(0, wa.height - SIDE.gap * 2 - capLen);
+    const y = Math.round(wa.y + SIDE.gap + roomY * pos - PADT * k);
     return {
       zoom: k,
       padx: PADX,
@@ -495,7 +517,7 @@ function metrics(mode) {
       side,
       railT,
       openW: k_openW,
-      bounds: { x, y: Math.round(wa.y + TOP_GAP - PADT * k), width, height }
+      bounds: { x, y, width, height }
     };
   }
 
@@ -505,6 +527,14 @@ function metrics(mode) {
   const padb = isOpen ? PADB_OPEN : PADB_DOCK;
   const width = cw + PADX * 2;
   const height = ch + padb + PADT;
+  const roomX = Math.max(0, wa.width - SIDE.gap * 2 - cw);
+  // pos 说的是「卡片自己」在这条边上的位置：两端各留 gap，pos=0.5 就是正中
+  const cardX = Math.round(wa.x + SIDE.gap + roomX * pos);
+  const x = cardX - PADX;
+  // 顶部：卡片贴屏幕上沿；底部：卡片贴屏幕下沿，面板往上长
+  const y = side === 'bottom'
+    ? Math.round(wa.y + wa.height - SIDE.gap - ch - PADT)
+    : wa.y + TOP_GAP - PADT;
   return {
     zoom: k,
     padx: PADX,
@@ -517,8 +547,8 @@ function metrics(mode) {
     railT: Math.round(CARD.dock.h * k),
     openW: cw,
     bounds: {
-      x: Math.round(wa.x + (wa.width - width) / 2),
-      y: wa.y + TOP_GAP - PADT,
+      x,
+      y,
       width,
       height
     }
@@ -624,6 +654,89 @@ function hit(pt, b) {
   return pt.x >= b.x - 2 && pt.x <= b.x + b.width + 2 && pt.y >= b.y - 2 && pt.y <= b.y + b.height + 2;
 }
 
+/* ---------------- 拖着胶囊换边 ----------------
+   渲染层按下胶囊 → 这里跟着真实光标搬窗口（不靠 mousemove，窗口自己跟着
+   光标跑的时候 DOM 事件会抖）；松手时按「离哪条边最近」吸附，并记住
+   沿这条边的位置（dockPos 0–1），下次启动还停在原处。 */
+let dragInfo = null;
+let dragTimer = null;
+
+function dragBegin() {
+  if (!win || win.isDestroyed() || dragInfo) return;
+  if (state.mode !== 'dock') return;
+  const p = screen.getCursorScreenPoint();
+  dragInfo = { cx: p.x, cy: p.y, b: win.getBounds() };
+  // 记下「按住的是胶囊上的哪一点」：落位时让这一点还压在光标下，胶囊才不会跳到别处
+  dragInfo.gx = p.x - dragInfo.b.x;
+  dragInfo.gy = p.y - dragInfo.b.y;
+  state.dragging = true;
+  state.hoverInAt = 0;
+  state.outSince = 0;
+  cancelCollapse();
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    if (!dragInfo || !win || win.isDestroyed()) return;
+    const q = screen.getCursorScreenPoint();
+    // 只搬位置，尺寸不动：拖的过程中窗口一直是胶囊那块大小
+    win.setBounds({
+      x: dragInfo.b.x + (q.x - dragInfo.cx),
+      y: dragInfo.b.y + (q.y - dragInfo.cy),
+      width: dragInfo.b.width,
+      height: dragInfo.b.height
+    });
+  }, 12);
+}
+
+/* 松手：就近吸边 + 记下沿边位置。返回最终落在哪条边 */
+function dragFinish() {
+  clearInterval(dragTimer);
+  dragTimer = null;
+  state.dragging = false;
+  if (!dragInfo) return sideOf();
+  const info = dragInfo;
+  dragInfo = null;
+  if (!win || win.isDestroyed()) return sideOf();
+
+  const p = screen.getCursorScreenPoint();
+  const disp = screen.getDisplayNearestPoint(p);
+  const wa = disp.workArea;
+  const k = num(state.settings.scale, 1, 0.8, 1.5);
+  const dl = p.x - wa.x;
+  const dr = wa.x + wa.width - p.x;
+  const dt = p.y - wa.y;
+  const db = wa.y + wa.height - p.y;
+  const near = Math.min(dl, dr, dt, db);
+  const side = near === dl ? 'left' : near === dr ? 'right' : near === dt ? 'top' : 'bottom';
+
+  /* 沿边位置：把胶囊这条边放进「两端各留 gap」的区间里算比例。
+     用「光标 - 抓取点偏移」还原胶囊自己的左上角，抓哪儿就落哪儿。 */
+  const capLen = Math.round(CARD.dock.w * k);
+  let pos = 0.5;
+  if (side === 'left' || side === 'right') {
+    const room = Math.max(1, wa.height - SIDE.gap * 2 - capLen);
+    const grabY = Math.min(capLen, Math.max(0, info.gy - PADT * k));
+    const cardTop = p.y - grabY;
+    pos = (cardTop - wa.y - SIDE.gap) / room;
+  } else {
+    const room = Math.max(1, wa.width - SIDE.gap * 2 - capLen);
+    const grabX = Math.min(capLen, Math.max(0, info.gx - PADX));
+    const cardLeft = p.x - grabX;
+    pos = (cardLeft - wa.x - SIDE.gap) / room;
+  }
+
+  state.settings.dockSide = side;
+  state.settings.dockPos = Math.min(1, Math.max(0, pos));
+  state.settings.dockDisplay = String(disp.id);
+  // 松手时光标多半还压在胶囊上：锁到鼠标移开为止，别一放手就自动展开
+  state.hoverLock = true;
+  persist();
+  // 落位不需要演动画：窗口本来就在光标下面，直接对齐到吸附位置
+  applyMode(state.mode, { animate: false });
+  send('ui:settings', state.settings);
+  return side;
+}
+
+
 /* 先让内容淡出，再收缩成椭圆 */
 function collapseNow() {
   if (state.mode !== 'open' || !state.settings.dock || state.busy) return;
@@ -649,6 +762,8 @@ function startHoverWatch() {
   let lastY = -1e9;
   setInterval(() => {
     if (!win || win.isDestroyed() || state.isQuitting) return;
+    // 拖胶囊的时候形态和位置都是用户说了算，别插手（否则 40ms 后就被判成「移出」收回去了）
+    if (state.dragging) return;
     const pt = screen.getCursorScreenPoint();
     const moved = pt.x !== lastX || pt.y !== lastY;
     if (!moved && !state.animating && !state.hoverInAt && !state.outSince) return;
@@ -667,8 +782,11 @@ function startHoverWatch() {
       iy = PADT;
     } else if (side === 'left') {
       ix = Math.round(SIDE.padOut * k);
-    } else {
+    } else if (side === 'right') {
       ir = Math.round(SIDE.padOut * k);
+    } else {
+      // 底部：上边的透明余量（PADT）不算碰上，下边贴着屏幕沿也无所谓
+      iy = PADT;
     }
     const inside = pt.y >= b.y + iy &&
       hit(pt, { x: b.x + ix, y: b.y + iy, width: b.width - ix - ir, height: b.height - iy });
@@ -680,6 +798,11 @@ function startHoverWatch() {
 
     if (state.mode === 'dock') {
       state.outSince = 0;
+      // 刚拖到位的胶囊：先等鼠标离开一次，再恢复「悬停就展开」
+      if (state.hoverLock) {
+        if (!inside) state.hoverLock = false;
+        return;
+      }
       if (!state.settings.dock || !inside) {
         state.hoverInAt = 0;
         return;
@@ -766,6 +889,10 @@ function createWindow() {
       padt: m.padt,
       padb: m.padb,
       openH: m.openH,
+      // 这条首帧事件也必须带上 side：渲染层收到后会重建 geometry，
+      // 早前漏了 side，侧边吸附启动时会被当成「顶部」，胶囊整条横过来压在窗口左上角
+      side: m.side,
+      railT: m.railT,
       animate: false,
       swapMs: swapDur(),
       seq: state.seq
@@ -1191,6 +1318,8 @@ function startClipboard() {
    静默对齐回当前形态，避免出现“胶囊被拉成大椭圆”这种残留 */
 function healOnce() {
   if (!win || win.isDestroyed() || state.animating) return;
+  // 拖动中窗口本来就该跟着光标走，这时候对齐回吸附点等于把胶囊拽回去
+  if (state.dragging) return;
   const want = metrics(state.mode).bounds;
   const cur = win.getBounds();
   const off =
@@ -1713,9 +1842,11 @@ function toggleVisible() {
 
 /* 换吸附位置：设置里和托盘里都走这一个入口，保证窗口先量好再通知渲染层 */
 function setDockSide(side) {
-  const next = ['top', 'left', 'right'].includes(side) ? side : 'top';
+  const next = DOCK_SIDES.includes(side) ? side : 'top';
   if (state.settings.dockSide === next) return;
   state.settings.dockSide = next;
+  // 手动选边时回中间，沿边位置只在拖动过后才有意义
+  state.settings.dockPos = 0.5;
   persist();
   state.hoverInAt = 0;
   state.outSince = 0;
@@ -1733,7 +1864,7 @@ function refreshTray() {
       click: toggleVisible
     },
     {
-      label: open ? '收起为顶部小条' : '展开面板',
+      label: open ? '收起为吸附小条' : '展开面板',
       click: () => {
         if (!win) return;
         win.showInactive();
@@ -1753,7 +1884,7 @@ function refreshTray() {
       }
     },
     {
-      label: '吸附顶部（悬停展开）',
+      label: '吸附在屏幕边缘（悬停展开）',
       type: 'checkbox',
       checked: !!state.settings.dock,
       click: (item) => {
@@ -1767,7 +1898,8 @@ function refreshTray() {
     {
       label: '吸附位置',
       submenu: [
-        { label: '屏幕顶部正中', type: 'radio', checked: state.settings.dockSide === 'top', click: () => setDockSide('top') },
+        { label: '屏幕顶部', type: 'radio', checked: state.settings.dockSide === 'top', click: () => setDockSide('top') },
+        { label: '屏幕底部', type: 'radio', checked: state.settings.dockSide === 'bottom', click: () => setDockSide('bottom') },
         { label: '屏幕左侧', type: 'radio', checked: state.settings.dockSide === 'left', click: () => setDockSide('left') },
         { label: '屏幕右侧', type: 'radio', checked: state.settings.dockSide === 'right', click: () => setDockSide('right') }
       ]
@@ -1921,9 +2053,13 @@ function registerIpc() {
     const prevScale = state.settings.scale;
     const prevDock = state.settings.dock;
     const prevSide = state.settings.dockSide;
+    const prevPos = state.settings.dockPos;
     state.settings = Object.assign({}, state.settings, patch || {});
-    // 吸附位置只认这三个值，别的写法当顶部处理，别让窗口跑到屏幕外
-    if (!['top', 'left', 'right'].includes(state.settings.dockSide)) state.settings.dockSide = 'top';
+    // 吸附位置只认这四边，别的写法当顶部处理，别让窗口跑到屏幕外
+    if (!DOCK_SIDES.includes(state.settings.dockSide)) state.settings.dockSide = 'top';
+    // 沿边位置 0–1；设置里换了边就回中间，别把上一条边的位置带过去
+    state.settings.dockPos = num(state.settings.dockPos, 0.5, 0, 1);
+    if (state.settings.dockSide !== prevSide && !('dockPos' in (patch || {}))) state.settings.dockPos = 0.5;
     if ('alwaysOnTop' in (patch || {}) && win) {
       win.setAlwaysOnTop(!!state.settings.alwaysOnTop, 'floating');
     }
@@ -1943,7 +2079,7 @@ function registerIpc() {
       send('ui:settings', state.settings);
     }
     persist();
-    if (state.settings.scale !== prevScale || state.settings.dock !== prevDock || state.settings.dockSide !== prevSide) {
+    if (state.settings.scale !== prevScale || state.settings.dock !== prevDock || state.settings.dockSide !== prevSide || state.settings.dockPos !== prevPos) {
       // 换位置后原来那点「鼠标还在窗口里」的判断全部作废，重新来
       state.hoverInAt = 0;
       state.outSince = 0;
@@ -1976,6 +2112,10 @@ function registerIpc() {
     theme.write(THEME_PATH, theme.DEFAULT_THEME);
     return patchTheme({});
   });
+
+  /* 拖胶囊：渲染层按下就开搬，松手吸附 */
+  ipcMain.on('win:drag-begin', () => dragBegin());
+  ipcMain.handle('win:drag-end', () => dragFinish());
 
   ipcMain.handle('win:mode', (_e, mode) => {
     if (mode !== 'dock' && mode !== 'open') return state.mode;
@@ -2025,10 +2165,36 @@ function registerIpc() {
     return { ok: true };
   });
 
-  /* 设备页右下角那颗按钮：系统设备管理器，留在那儿方便看端口 / 驱动这类细节 */
-  ipcMain.handle('devices:manager', () => {
+  /* 设备页右下角那颗按钮：系统设备管理器，留在那儿方便看端口 / 驱动这类细节
+     以前是 spawn('mmc.exe')：一来靠 PATH 解析，二来 mmc.exe 带 autoElevate，
+     非提权进程直接 CreateProcess 会拿到 ACCESS_DENIED，在 libuv 里就成了
+     EACCES，而且这个错误发生在子进程的 'error' 事件里，try/catch 抓不到，
+     最后变成主进程未捕获异常整窗弹 Error。现在改成：
+     ① 先用 shell.openPath 走 ShellExecute（只有它会拉起 UAC 提权）；
+     ② 再不行才用 SystemRoot 下的绝对路径 spawn，并挂 error 兜底。 */
+  ipcMain.handle('devices:manager', async () => {
+    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+    const msc = path.join(root, 'System32', 'devmgmt.msc');
     try {
-      spawn('mmc.exe', ['devmgmt.msc'], { detached: true, stdio: 'ignore' }).unref();
+      const err = await shell.openPath(msc);
+      if (!err) return true;
+    } catch {
+      /* 落到下面的 spawn */
+    }
+    try {
+      const err = await shell.openPath(msc);
+      if (!err) return true;
+    } catch {
+      /* 落到下面的兜底 */
+    }
+    // 兜底也走 ShellExecute（cmd 的 start 内部就是 ShellExecuteEx），不会撞上
+    // CreateProcess 的提权限制；无论如何都挂 error 监听，避免再变成未捕获异常
+    try {
+      const child = spawn(process.env.ComSpec || 'cmd.exe',
+        ['/c', 'start', '', '/d', msc],
+        { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => {});
+      child.unref();
       return true;
     } catch {
       return false;

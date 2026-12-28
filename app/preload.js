@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('todoApi', {
   /* 窗口形态 / 悬停 */
   setMode: (mode) => ipcRenderer.invoke('win:mode', mode),
   hover: (kind) => ipcRenderer.send('win:hover', kind),
+  dragBegin: () => ipcRenderer.send('win:drag-begin'),
+  dragEnd: () => ipcRenderer.invoke('win:drag-end'),
   setBusy: (busy) => ipcRenderer.send('win:busy', busy),
 
   /* 待办文件 */

@@ -211,8 +211,13 @@ public static class TdkDev
         int type;
         byte[] b = PropRaw(set, ref data, key, out type);
         if (b == null) return -1;
-        if (type == 0x11 && b.Length >= 1) return (int)b[0];                        // BYTE
-        if (type == 0x13 && b.Length >= 4) return (int)BitConverter.ToUInt32(b, 0);  // UINT32
+        // DEVPROP_TYPE_BYTE is 3, not 0x11 (that one is BOOLEAN). The Bluetooth
+        // battery (DEVPKEY_Bluetooth_Battery) is a BYTE, so the old check made
+        // every headset report "unknown" while Settings showed a level.
+        if (type == 3 && b.Length >= 1) return (int)b[0];                           // BYTE
+        if (type == 5 && b.Length >= 2) return (int)BitConverter.ToUInt16(b, 0);    // UINT16
+        if (type == 7 && b.Length >= 4) return (int)BitConverter.ToUInt32(b, 0);    // UINT32
+        if (type == 6 && b.Length >= 4) return BitConverter.ToInt32(b, 0);          // INT32
         if (type == 0x12)
         {
             int v;
@@ -457,6 +462,29 @@ function Get-Kinds($caps) {
   return $kinds
 }
 
+# Bluetooth address of a BTH* node. Shapes seen on this machine:
+#   BTHENUM\DEV_<addr>\...                      (the device node itself)
+#   BTHLE\DEV_<addr>\...
+#   BTHENUM\{<service guid>}_LOCALMFG&xxxx\<inst>#...#<addr>_C00000000
+# The 12-hex tail of a service GUID (00805F9B34FB) must never be taken for an
+# address: doing so merges every node of the radio into one fake device. So the
+# GUIDs are stripped first and then the last 12-hex token is used.
+function Get-BtAddr([string]$id) {
+  if (-not $id) { return '' }
+  $m = [regex]::Match($id, 'DEV_([0-9A-Fa-f]{12})')
+  if ($m.Success) { return $m.Groups[1].Value.ToUpper() }
+  $s = [regex]::Replace($id, '\{[0-9A-Fa-f-]{36}\}', '')
+  $ms = [regex]::Matches($s, '(?<![0-9A-Fa-f])([0-9A-Fa-f]{12})(?![0-9A-Fa-f])')
+  if ($ms.Count -gt 0) { return $ms[$ms.Count - 1].Groups[1].Value.ToUpper() }
+  return ''
+}
+
+# D84A83B429EF -> D8:4A:83:B4:29:EF (that is how the address is written everywhere else)
+function BtMac([string]$addr) {
+  if (-not $addr) { return '' }
+  return [regex]::Replace($addr, '([0-9A-F]{2})(?!$)', '$1:')
+}
+
 function Vendor-Of($mfg) {
   $m = [string]$mfg
   # "(Standard USB Host Controller)" / "(Standard system devices)" carry no
@@ -531,24 +559,51 @@ function Build-Devices {
     $null = $out.Add((New-Dev $n ($kinds -join ',') $conn $vid $pid2 $serial $ifaces (($caps) -join ',')))
   }
 
+  # Bluetooth: one physical headset / mouse shows up as many nodes (device node,
+  # A2DP, AVRCP, Hands-Free, GATT stubs). They all carry the same Bluetooth
+  # address in their instance id, so group by that address.
   $btGroups = @{}
   foreach ($n in $nodes) {
     if ($n.Id -notlike 'BTHENUM\*' -and $n.Id -notlike 'BTHLE\*' -and $n.Id -notlike 'BTHHFENUM\*') { continue }
-    if ($n.Cls -notin @('Mouse', 'Keyboard', 'AudioEndpoint', 'System', 'XboxComposite', 'HIDClass', 'MEDIA')) { continue }
-    $addr = $n.Id
-    $m = [regex]::Match($n.Id, '([0-9A-Fa-f]{12})')
-    if ($m.Success) { $addr = $m.Groups[1].Value.ToUpper() }
+    # The DEV_ nodes hold the real device name (Class=Bluetooth); the profile
+    # nodes hold the capabilities (MEDIA -> audio, HIDClass/Mouse -> input).
+    # Everything else (GAIA / KTV / TEST / GATTBREDR / unnamed "peripheral"
+    # stubs with an empty class) is a service artefact and never becomes a row.
+    $isHost = ([string]$n.Id -like 'BTHENUM\DEV_*') -or ([string]$n.Id -like 'BTHLE\DEV_*')
+    if (-not $isHost) {
+      if ([string]$n.Cls -notin @('Mouse', 'Keyboard', 'AudioEndpoint', 'System', 'XboxComposite', 'HIDClass', 'MEDIA')) { continue }
+    }
+    $addr = Get-BtAddr ([string]$n.Id)
+    if (-not $addr) { continue }
     if (-not $btGroups.ContainsKey($addr)) { $btGroups[$addr] = New-Object System.Collections.ArrayList }
     $null = $btGroups[$addr].Add($n)
   }
   foreach ($addr in @($btGroups.Keys)) {
     $group = $btGroups[$addr]
-    $first = $group[0]
-    $name = [string]$first.BusDesc
-    if (-not $name) { $name = [string]$first.Name }
+    # Name: the device node first. Profile nodes only as a fallback, because
+    # their product string reads "Audio/Video Service" / "AVRCP Transfer",
+    # which describes the profile, not the headset.
+    $host1 = $null
+    foreach ($g in $group) {
+      if (([string]$g.Id -like 'BTHENUM\DEV_*') -or ([string]$g.Id -like 'BTHLE\DEV_*')) { $host1 = $g; break }
+    }
+    $name = ''
+    if ($host1) {
+      $name = [string]$host1.Name
+      if (-not $name) { $name = [string]$host1.Desc }
+    }
+    if (-not $name) {
+      foreach ($g in $group) {
+        $t = [string]$g.Name
+        if ($t -and $t -notmatch 'Service|Transfer|Hands-Free|Avrcp') { $name = $t; break }
+      }
+    }
+    if (-not $name) {
+      foreach ($g in $group) { $t = [string]$g.Name; if ($t) { $name = $t; break } }
+    }
     if (-not $name) { continue }
     if ($name -match 'Bluetooth\(R\)|Enumerator|Adapter') { continue }
-    $caps = Get-Caps $first @($group)
+    $caps = Get-Caps $group[0] @($group)
     $kinds = Get-Kinds $caps
     $batt = -1
     $arrival = 0
@@ -558,7 +613,22 @@ function Build-Devices {
       if ($g.Arrival -gt $arrival) { $arrival = $g.Arrival }
       if ($g.Problem -gt $problem) { $problem = $g.Problem }
     }
-    $null = $out.Add((New-Dev $first ($kinds -join ',') 'bt' '' '' $addr 0 ($caps -join ',') $batt $arrival $problem))
+    $hostNode = $host1
+    if (-not $hostNode) { $hostNode = $group[0] }
+    $dev = New-Dev $hostNode ($kinds -join ',') 'bt' '' '' (BtMac $addr) 0 ($caps -join ',') $batt $arrival $problem
+    $dev['name'] = $name
+    $dev['btAddr'] = $addr
+    # The host node usually has no service of its own; the loaded profile
+    # (BthA2dp / BthHFEnum / HidBth) says more than an empty string.
+    $svc = ''
+    foreach ($g in $group) {
+      $t = [string]$g.Service
+      if ($t -and $t -ne 'BTHUSB' -and $t -ne 'BthEnum') { $svc = $t; break }
+    }
+    if ($svc) { $dev['driver'] = $svc }
+    # "Microsoft" here is the Bluetooth stack, not the maker of the headset
+    if ([string]$dev['mfg'] -match 'Microsoft') { $dev['mfg'] = ''; $dev['vendor'] = '' }
+    $null = $out.Add($dev)
   }
 
   return $out
@@ -624,6 +694,7 @@ function New-Dev($n, $kind, $conn, $vid, $pid2, $serial, $ifaces, $caps, $battAr
     problem = $problem
     battery = $battery
     battFrom = ''
+    btAddr = ''
   }
 }
 

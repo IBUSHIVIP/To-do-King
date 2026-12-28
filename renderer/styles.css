@@ -200,6 +200,15 @@ html, body {
   /* 只把投影加深一点，不再画内高光——内高光就是那圈白边 */
   box-shadow: 0 10px 26px -14px rgba(0, 0, 0, .62);
 }
+/* 按住小条能拖到屏幕任意边缘：光标给个「可以抓」的提示，
+   拖起来的时候投影加深，看起来像被手拎在空中 */
+.card[data-state="dock"] .dock { cursor: grab; }
+.card.is-dragging,
+.card.is-dragging .dock { cursor: grabbing; }
+.card.is-dragging .dock {
+  box-shadow: 0 20px 44px -20px rgba(0, 0, 0, .55);
+  transition: none;
+}
 .card[data-state="dock"] .sheet { display: none; }
 
 /* ---------------- 形态切换：两张卡前后交替 ----------------
@@ -368,6 +377,44 @@ html, body {
   0%   { transform: translateX(-26px) rotate(90deg); opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
   12%  { opacity: 1; }
   100% { transform: translateX(0) rotate(90deg); opacity: 1; }
+}
+
+/* ---------------- 吸附在底部 ----------------
+   顶部吸附的镜像：胶囊贴屏幕下沿、面板往上长，字照常横排不用转。
+   舞台的留白仍在上下两侧（主进程给同样的 padx / padt / padb），
+   只是把小条放到舞台下沿，所以卡片整体换成反向排列即可。 */
+.card[data-side="bottom"] { flex-direction: column-reverse; }
+.card[data-side="bottom"] .sheet { transform-origin: 50% 100%; }
+/* 贴底时箭头朝上（展开方向朝上），进度线挪到上沿 */
+.card[data-side="bottom"] .dock__chev { transform: rotate(180deg); }
+.card[data-side="bottom"][data-state="dock"]:hover .dock__chev { transform: rotate(180deg) translateY(1px); }
+.card[data-side="bottom"] .dock__bar { bottom: auto; top: 0; }
+
+.card[data-side="bottom"].is-swap-open .sheet { animation: sheetIn var(--swap-dur) both; }
+.card[data-side="bottom"][data-state="dock"].is-swap-dock .sheet {
+  animation: sheetAwayBottom calc(var(--swap-dur) * .72) cubic-bezier(.4, 0, .75, .6) both;
+}
+.card[data-side="bottom"].is-swap-open .dock {
+  animation: dockAwayBottom calc(var(--swap-dur) * .62) cubic-bezier(.4, 0, .75, .6) both;
+}
+.card[data-side="bottom"][data-state="dock"].is-swap-dock .dock { animation: dockInBottom var(--swap-dur) both; }
+
+@keyframes sheetAwayBottom {
+  0%   { transform: translateY(0) scale(1);      opacity: 1; }
+  60%  { transform: translateY(6px) scale(.94);  opacity: .55; }
+  100% { transform: translateY(8px) scale(.9);   opacity: 0; }
+}
+@keyframes dockAwayBottom {
+  0%   { transform: translateY(0) scale(1);       opacity: 1; }
+  55%  { transform: translateY(6px) scale(.945);  opacity: .5; }
+  100% { transform: translateY(7px) scale(.9);    opacity: 0; }
+}
+@keyframes dockInBottom {
+  0%   { transform: translateY(-96px); opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
+  10%  { opacity: 1; }
+  62%  { transform: translateY(5px);   animation-timing-function: ease-in-out; }
+  78%  { transform: translateY(-2px);  animation-timing-function: ease-in-out; }
+  100% { transform: translateY(0);     opacity: 1; }
 }
 
 /* ---------------- 顶部小条 ---------------- */
