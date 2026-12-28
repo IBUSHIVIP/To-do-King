@@ -124,8 +124,9 @@ const DOCK_SIDES = ['top', 'left', 'right', 'bottom'];
 const GRIP = 44;
 
 /* 抓手段在屏幕坐标里的范围：小条「条尾」那一小格。
-   顶 / 底吸附时是右侧 44×40 的一格；左右吸附时胶囊整条转了 90°，
-   本地右侧 = 屏幕上方（吸左边）/ 下方（吸右边）。只用于吸附态。 */
+   顶 / 底吸附时是右侧 44×40 的一格；左右吸附时胶囊整条顺时针转了 90°、
+   字都从上往下读，所以本地右侧在两侧都落在屏幕下方（条尾在竖条下端）。
+   只用于吸附态。 */
 function gripBand(b, side, k) {
   const g = Math.round(GRIP * k);
   const padx = Math.round(PADX * k);
@@ -142,7 +143,7 @@ function gripBand(b, side, k) {
     ? b.x + Math.round(SIDE.padOut * k)
     : b.x + b.width - Math.round(SIDE.padOut * k) - thick;
   const capTop = b.y + padt;
-  const y = side === 'left' ? capTop : capTop + Math.round(CARD.dock.w * k) - g;
+  const y = capTop + Math.round(CARD.dock.w * k) - g;   // 两侧都在下端
   return { x: cardLeft, y, width: thick, height: g };
 }
 

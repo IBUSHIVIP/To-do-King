@@ -294,8 +294,8 @@ html, body {
 }
 
 /* ---------------- 吸附在左 / 右侧 ----------------
-   胶囊不再横躺在顶部，而是整条转 90° 竖贴着屏幕边：占 40 宽、400 高，
-   字从下往上读（左侧）/ 从上往下读（右侧），和 Windows 竖向任务栏一个习惯。
+   胶囊不再横躺在顶部，而是整条转 90° 竖贴着屏幕边：占 40 宽、400 高。
+   左右两侧的字都从上往下读（顺时针转 90°，和右侧一致），条尾在下方；
    窗口里留的透明余量（外侧 10、间距 12、内侧 14）都写在这几个数里，
    主进程算窗口尺寸用的是同一组（app/main.js 里的 SIDE）。 */
 .card[data-side="left"] .dock,
@@ -306,9 +306,11 @@ html, body {
   height: 40px;
   transform-origin: 0 0;
 }
+/* 左侧：先顺时针转 90° 再右移 40px，正好落在舞台左边 40 宽的格子里，
+   字朝上往下读；translateX 的 40 就是「转过来之后那条竖带有多宽」 */
 .card[data-side="left"] .dock {
   left: 10px;
-  transform: translateY(400px) rotate(-90deg);
+  transform: translateX(40px) rotate(90deg);
 }
 .card[data-side="right"] .dock {
   left: calc(100% - 10px);
@@ -316,8 +318,11 @@ html, body {
 }
 
 /* 竖着的时候，「鼠标移入」的箭头朝里（左：朝右；右：朝左） */
-.card[data-side="left"][data-state="dock"]:hover .dock__chev { transform: translateX(1px); }
+.card[data-side="left"] .dock__chev { transform: rotate(180deg); }
+.card[data-side="left"][data-state="dock"]:hover .dock__chev { transform: rotate(180deg) translateY(1px); }
 .card[data-side="right"][data-state="dock"]:hover .dock__chev { transform: translateX(-1px); }
+/* 进度线贴着内侧那条长边（左侧 = 转过来之后的右沿，右侧 = 左沿） */
+.card[data-side="left"] .dock__bar { bottom: auto; top: 0; }
 
 /* 展开面板：和胶囊同一条边（离屏幕边 10），展开后胶囊藏在面板后面——
    和顶部吸附时「面板盖住小条」是同一套做法，面板不会凭空多出一截左边距 */
@@ -361,17 +366,17 @@ html, body {
   100% { transform: translateX(10px) scale(.96);  opacity: 0; }
 }
 @keyframes dockAwaySideL {
-  0%   { transform: translateX(0) translateY(400px) rotate(-90deg);   opacity: 1; }
-  100% { transform: translateX(-7px) translateY(400px) rotate(-90deg); opacity: 0; }
+  0%   { transform: translateX(40px) rotate(90deg);   opacity: 1; }
+  100% { transform: translateX(33px) rotate(90deg); opacity: 0; }
 }
 @keyframes dockAwaySideR {
   0%   { transform: translateX(0) rotate(90deg);   opacity: 1; }
   100% { transform: translateX(7px) rotate(90deg); opacity: 0; }
 }
 @keyframes dockInSideL {
-  0%   { transform: translateX(26px) translateY(400px) rotate(-90deg); opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
+  0%   { transform: translateX(66px) rotate(90deg); opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
   12%  { opacity: 1; }
-  100% { transform: translateX(0) translateY(400px) rotate(-90deg); opacity: 1; }
+  100% { transform: translateX(40px) rotate(90deg); opacity: 1; }
 }
 @keyframes dockInSideR {
   0%   { transform: translateX(-26px) rotate(90deg); opacity: 0; animation-timing-function: cubic-bezier(.16, .84, .26, 1); }
@@ -441,7 +446,8 @@ html, body {
 
 /* 小条「尾巴」那一小块专门留出来当抓手段：鼠标停上去不展开，按住就能拖。
    条子里的内容给这块留出位置（padding-right），视觉上就是「条尾空着一格」。
-   吸在左 / 右侧时胶囊整条转了 90°，本地右侧 = 屏幕上方（左）/ 下方（右）。 */
+   吸在左 / 右侧时胶囊整条顺时针转了 90°、字从上往下读，本地右侧 =
+   屏幕下方，也就是竖条的尾巴那一头。 */
 .dock__grip {
   display: none;
   position: absolute;
