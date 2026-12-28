@@ -306,7 +306,7 @@ html, body {
   width: 40px;
   height: 400px;
   flex-direction: column;
-  gap: 8px;
+  gap: 13px;                 /* 竖着排，件与件之间多留一点气口 */
   padding: 14px 0 50px;      /* 下面 50 留给抓手段 */
   overflow: hidden;
 }
@@ -331,18 +331,34 @@ html, body {
 }
 
 /* 字：正着排、从上往下。vertical-rl 让行内在竖直方向流动，
-   upright 保证数字和中英文都立着（不然 0/2 会被躺倒） */
+   upright 保证数字和中英文都立着（不然 0/2 会被躺倒）。
+   竖排下「行高」决定的是字列的宽度、「字距」才是字与字的上下间距，
+   所以这两个都得单独给，否则字会挤成一串 */
 .card[data-side="left"] .dock__txt,
 .card[data-side="right"] .dock__txt {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  gap: 7px;
+  gap: 11px;
+  line-height: 1.55;
+  letter-spacing: .16em;
   flex: 0 1 auto;
   min-height: 0;
   max-height: 100%;
+  overflow: hidden;
 }
 .card[data-side="left"] .dock__txt b,
-.card[data-side="right"] .dock__txt b { padding: 8px 2px; }
+.card[data-side="right"] .dock__txt b {
+  padding: 9px 2px;
+  line-height: 1.55;
+  letter-spacing: .04em;
+}
+.card[data-side="left"] .dock__txt i,
+.card[data-side="right"] .dock__txt i {
+  font-size: 12px;
+  line-height: 1.55;
+  letter-spacing: .16em;
+  max-height: 100%;
+}
 
 /* 音乐 / 剪贴板 / 设置这几种形态也照同样规矩排：整体竖过来，字仍立着 */
 .card[data-side="left"] .dock__now,
@@ -353,6 +369,7 @@ html, body {
 .card[data-side="right"] .dock__set {
   flex-direction: column;
   align-items: center;
+  gap: 11px;
   min-height: 0;
 }
 .card[data-side="left"] .dock__cliptitle,
@@ -365,20 +382,34 @@ html, body {
 .card[data-side="right"] .dock__set b {
   writing-mode: vertical-rl;
   text-orientation: upright;
+  line-height: 1.55;
+  letter-spacing: .16em;
+}
+.card[data-side="left"] .dock__cliptitle,
+.card[data-side="right"] .dock__cliptitle,
+.card[data-side="left"] .dock__settitle,
+.card[data-side="right"] .dock__settitle {
+  font-size: 12px;
+  max-height: 100%;
 }
 .card[data-side="left"] .dock__clip b,
 .card[data-side="right"] .dock__clip b,
 .card[data-side="left"] .dock__set b,
-.card[data-side="right"] .dock__set b { padding: 8px 2px; }
+.card[data-side="right"] .dock__set b {
+  padding: 9px 2px;
+  letter-spacing: .04em;
+}
 
-/* 正在播放那行字：横躺时是 224×15 的一条，竖过来就是 15 宽、224 高的一条 */
+/* 正在播放那行字：横躺时是 224×15 的一条，竖过来就是 18 宽、一条字列 */
 .card[data-side="left"] .dock__nowtitle,
 .card[data-side="right"] .dock__nowtitle {
-  width: 16px;
+  width: 18px;
   height: auto;
   max-height: 224px;
   writing-mode: vertical-rl;
   text-orientation: upright;
+  line-height: 1.55;
+  letter-spacing: .16em;
 }
 /* 竖排里不再玩「两行上下交替」：当前那句就占实高，长句按 224 截断，
    这样条子里的东西挨得紧一点，不会中间空一大块 */
