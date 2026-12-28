@@ -376,6 +376,13 @@ function layout() {
 
 /* ---------------- 渲染 ---------------- */
 
+/* 胶囊底部那条细线：横躺时按宽度、竖贴时按高度，统一写进 CSS 变量，
+   styles.css 里两种形态各自取用，不用在这边判断方向 */
+function setDockBar(percent) {
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  els.dockBar.style.setProperty('--dock-p', p.toFixed(1));
+}
+
 function ringOffset(len, percent) {
   return len * (1 - Math.max(0, Math.min(1, percent)));
 }
@@ -482,7 +489,7 @@ function render() {
 
   els.dockArc.style.strokeDashoffset = String(ringOffset(RING_DOCK, globalPercent));
   els.dockCount.textContent = `${done}/${total}`;
-  els.dockBar.style.width = `${Math.round(globalPercent * 100)}%`;
+  setDockBar(globalPercent * 100);
   const nextTask = pickNext(sections, tasks);
   els.dockNext.textContent = nextTask
     ? stripTags(nextTask.html)
@@ -571,7 +578,7 @@ function paintProgress() {
   els.musicPos.textContent = fmtTime(pos);
   els.musicDur.textContent = dur > 0 ? fmtTime(dur) : '0:00';
   // 胶囊底部的细线在音乐分类下画播放进度
-  if (state.tab === 'music') els.dockBar.style.width = `${Math.round(pct * 100)}%`;
+  if (state.tab === 'music') setDockBar(pct * 100);
 }
 
 /* ---------------- 歌词 ----------------
@@ -2730,7 +2737,7 @@ function openPanel(open) {
     // 退出设置：标题和底部细线都还原成待办的口径
     refreshDockTitle();
     const d = state.dockTodo || { total: 0, done: 0 };
-    els.dockBar.style.width = `${d.total ? Math.round((d.done / d.total) * 100) : 0}%`;
+    setDockBar(d.total ? (d.done / d.total) * 100 : 0);
   }
   // 关掉设置时把弹层占位一起清干净，别留下「永远不收起」的残留
   if (!open) holds.clear();
@@ -3239,7 +3246,7 @@ function buildPanel() {
   ])));
   const sideNote = document.createElement('div');
   sideNote.className = 'note';
-  sideNote.textContent = '贴左右两侧时，小条会转成竖条贴着屏幕边，鼠标移上去面板从内侧滑出来。要换边就按住小条尾巴那一格（专门空出来的把手，鼠标停在上面不会展开），往别的边一拖，松手就吸在那里；拖到哪儿就记在哪儿，换块屏幕也行。';
+  sideNote.textContent = '贴左右两侧时，小条会变成一条竖着贴边的小条，字仍是正着的、从上往下排（不用歪头看），鼠标移上去面板从内侧滑出来。要换边就按住小条尾巴那一格（专门空出来的把手，鼠标停在上面不会展开），往别的边一拖，松手就吸在那里；拖到哪儿就记在哪儿，换块屏幕也行。';
   body.append(sideNote);
   body.append(setRow('始终置顶', makeSwitch('alwaysOnTop')));
   body.append(setRow('待办到点提醒', makeSwitch('remind')));
